@@ -1,0 +1,64 @@
+<Window x:Class="LectureNotes.App.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="설정" Width="700" Height="720" MinWidth="530" MinHeight="500"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="17">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings" Style="{StaticResource Primary}" IsDefault="True"/>
+            <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                    <StackPanel>
+                        <TextBlock Text="OpenAI API 키" Style="{StaticResource Heading}"/>
+                        <Grid Margin="0,9,0,7">
+                            <PasswordBox x:Name="Secret" AutomationProperties.Name="OpenAI API 키"/>
+                            <TextBox x:Name="VisibleSecret" Visibility="Collapsed" AutomationProperties.Name="OpenAI API 키"/>
+                        </Grid>
+                        <WrapPanel>
+                            <Button x:Name="RevealButton" Content="표시" Click="Reveal" Margin="0,0,6,0"/>
+                            <Button Content="API 키 저장" Click="SaveCredential" Margin="0,0,6,0"/>
+                            <Button x:Name="TestButton" Content="연결 테스트" Click="TestConnection" Margin="0,0,6,0"/>
+                            <Button Content="삭제" Click="DeleteCredential" Foreground="{StaticResource Danger}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                    <StackPanel>
+                        <TextBlock Text="녹음 및 저장" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="AutoPause" Content="5분간 무음이면 녹음 일시정지" Margin="0,4,0,9"/>
+                        <TextBlock Text="무음 임계값 (0–1)" Style="{StaticResource Caption}"/>
+                        <TextBox x:Name="SilenceThreshold" Width="110" HorizontalAlignment="Left" Margin="0,4,0,12" AutomationProperties.Name="무음 임계값"/>
+                        <TextBlock Text="기록 저장 폴더" Style="{StaticResource Caption}"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="폴더 선택" Click="PickFolder" Margin="6,0,0,0"/>
+                            <TextBox x:Name="StorageFolder" AutomationProperties.Name="기록 저장 폴더"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="DOCX 템플릿 (선택)" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                        <TextBlock Text="회의록" Style="{StaticResource Caption}"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="MeetingTemplate" Margin="6,0,0,0"/>
+                            <TextBox x:Name="MeetingTemplate" AutomationProperties.Name="회의록 템플릿 경로"/>
+                        </DockPanel>
+                        <TextBlock Text="파트너링" Style="{StaticResource Caption}"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="PartneringTemplate" Margin="6,0,0,0"/>
+                            <TextBox x:Name="PartneringTemplate" AutomationProperties.Name="파트너링 템플릿 경로"/>
+                        </DockPanel>
+                        <TextBlock Text="세미나" Style="{StaticResource Caption}"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="SeminarTemplate" Margin="6,0,0,0"/>
+                            <TextBox x:Name="SeminarTemplate" AutomationProperties.Name="세미나 템플릿 경로"/>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

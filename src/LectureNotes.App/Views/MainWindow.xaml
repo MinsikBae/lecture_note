@@ -1,0 +1,268 @@
+<Window x:Class="LectureNotes.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Lecture Notes" Width="1320" Height="900" MinWidth="980" MinHeight="660"
+        WindowStartupLocation="CenterScreen" Loaded="OnLoaded">
+    <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Background="{StaticResource Sidebar}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="18">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" IsEnabled="{Binding CanNavigate}">
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,19">
+                        <Border Width="42" Height="42" CornerRadius="12" Background="{StaticResource Accent}">
+                            <TextBlock Text="LN" Foreground="White" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="Lecture Notes" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="11,0,0,0"/>
+                    </StackPanel>
+                    <Button Content="+ 새 기록" Style="{StaticResource Primary}" Command="{Binding NewSessionCommand}"/>
+                    <UniformGrid Columns="2" Margin="0,8,0,15">
+                        <Button Content="오디오 가져오기" Margin="0,0,4,0" Padding="6" Click="ImportAudio"/>
+                        <Button Content="텍스트 붙여넣기" Margin="4,0,0,0" Padding="6" Click="PasteText"/>
+                    </UniformGrid>
+                    <Grid Margin="0,0,0,8">
+                        <TextBox x:Name="SessionSearch" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="기록 검색"/>
+                        <TextBlock Text="기록 검색..." Margin="10,0" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SessionSearch}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" IsEnabled="{Binding CanNavigate}">
+                    <Button Content="치환 사전 (수정 전 → 수정 후)" Click="OpenAliases" Margin="0,0,0,7"/>
+                    <Button Content="설정" Click="OpenSettings"/>
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" IsEnabled="{Binding CanNavigate}"
+                         Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,5,0,8">
+                                    <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="{Binding Duration}" Style="{StaticResource Caption}" Margin="9,0,0,0"/>
+                                </StackPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Style="{StaticResource Pill}" Padding="6,3">
+                                        <TextBlock Text="{Binding Style}" FontSize="11" Foreground="{StaticResource Accent}"/>
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Content="이름 변경" Style="{StaticResource SmallButton}" Click="RenameSession" Margin="4,0"/>
+                                        <Button Content="삭제" Style="{StaticResource SmallButton}" Click="DeleteSession" Foreground="{StaticResource Danger}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <DockPanel Grid.Column="1" Margin="24,20">
+            <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" x:Name="AssistantButton" Content="✨ AI"
+                                Style="{StaticResource AccentButton}" Click="ToggleAssistant" Margin="10,0,0,0"
+                                AutomationProperties.Name="AI 어시스턴트 열기 또는 닫기"
+                                IsEnabled="{Binding HasRecord}"/>
+                        <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEdit}"
+                                 AutomationProperties.Name="기록 제목" FontSize="21" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <WrapPanel IsEnabled="{Binding CanConfigure}" Margin="0,0,0,10">
+                        <StackPanel Margin="0,0,9,0">
+                            <TextBlock Text="오디오 입력" Style="{StaticResource Caption}"/>
+                            <ComboBox Width="146" ItemsSource="{Binding CaptureChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding CaptureSource}"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,9,0">
+                            <TextBlock Text="원본 언어" Style="{StaticResource Caption}"/>
+                            <ComboBox Width="110" ItemsSource="{Binding SourceChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding SourceLanguage}"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="번역 언어" Style="{StaticResource Caption}"/>
+                            <ComboBox Width="108" ItemsSource="{Binding TargetChoices}" DisplayMemberPath="Label" SelectedValuePath="Value" SelectedValue="{Binding TargetLanguage}"/>
+                        </StackPanel>
+                    </WrapPanel>
+                    <WrapPanel>
+                        <Button x:Name="RecordButton" Content="● 녹음" Style="{StaticResource Record}" Command="{Binding RecordCommand}" Margin="0,0,7,0"/>
+                        <Button Content="일시정지" Command="{Binding PauseCommand}" IsEnabled="{Binding IsRecording}" Margin="0,0,7,0"/>
+                        <Button Content="정지" Command="{Binding StopCommand}" IsEnabled="{Binding IsRecording}" Margin="0,0,12,0"/>
+                        <TextBlock Text="{Binding Elapsed}" FontFamily="Consolas" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <ProgressBar Style="{StaticResource AudioMeter}" Width="80" Height="7" Maximum="1" Value="{Binding Level, Mode=OneWay}" Foreground="{StaticResource Accent}" Margin="0,0,10,0"
+                                     VerticalAlignment="Center" AutomationProperties.Name="오디오 입력 레벨"/>
+                        <Border Style="{StaticResource Pill}"><TextBlock Text="{Binding CaptureStatus}" Style="{StaticResource Caption}" TextWrapping="Wrap" MaxWidth="360"/></Border>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border DockPanel.Dock="Top" Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,10"
+                    Visibility="{Binding SilenceWarningVisible, Converter={StaticResource BoolVisibility}}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                        <Button Content="계속 녹음" Command="{Binding KeepRecordingCommand}" Style="{StaticResource Primary}" Padding="12,5" Margin="0,0,6,0"/>
+                        <Button Content="지금 정지 및 저장" Command="{Binding StopCommand}" Padding="12,5"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding SilenceWarningText}" Foreground="#92400E" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Padding="10,6" Margin="0,10,0,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="작업 취소" Command="{Binding CancelCommand}" Style="{StaticResource SmallButton}"
+                            Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}"/>
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
+            <Grid ClipToBounds="True">
+                <TabControl>
+                    <TabItem Header="원본 전사">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Grid Width="177">
+                                    <TextBox x:Name="TranscriptQuery" AutomationProperties.Name="원문에서 찾을 문구" KeyDown="SearchKeyDown"/>
+                                    <TextBlock Text="원문에서 찾기..." Margin="10,0" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=TranscriptQuery}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <Button Content="다음 찾기" Click="FindTranscript" Margin="5,0,8,0"/>
+                                <Button Content="전체 재전사" Command="{Binding RetranscribeCommand}" IsEnabled="{Binding CanNavigate}"/>
+                            </WrapPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8" IsEnabled="{Binding CanEdit}">
+                                <TextBlock Text="수정 전" Style="{StaticResource Caption}" Margin="0,0,5,0"/>
+                                <TextBox x:Name="AliasBefore" Width="126" AutomationProperties.Name="수정 전"/>
+                                <TextBlock Text="→ 수정 후" Style="{StaticResource Caption}" Margin="6,0"/>
+                                <TextBox x:Name="AliasAfter" Width="126" AutomationProperties.Name="수정 후"/>
+                                <Button Content="치환 사전에 추가" Click="AddAlias" Margin="6,0,0,0"/>
+                            </WrapPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="{Binding LivePreview}" Foreground="{StaticResource Accent}"
+                                       TextWrapping="Wrap" MaxHeight="54"/>
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanNavigate}">
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                    <Button Content="재생" Command="{Binding PlayCommand}" Margin="0,0,5,0"/>
+                                    <Button Content="일시정지" Command="{Binding PausePlaybackCommand}" Margin="0,0,5,0"/>
+                                    <Button Content="정지" Command="{Binding StopPlaybackCommand}"/>
+                                </StackPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding PlaybackTime}" Style="{StaticResource Caption}"/>
+                                <Slider Minimum="0" Maximum="{Binding PlaybackDuration}" Value="{Binding PlaybackPosition}" Margin="10,0" VerticalAlignment="Center"
+                                        AutomationProperties.Name="재생 위치"/>
+                            </DockPanel>
+                            <TextBox x:Name="TranscriptEditor" Style="{StaticResource Editor}" Text="{Binding SourceText, UpdateSourceTrigger=PropertyChanged}"
+                                     IsEnabled="{Binding CanEdit}" AutomationProperties.Name="원본 전사"/>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="번역">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Button Content="번역 실행" Command="{Binding TranslateCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanNavigate}" Margin="0,0,12,0"/>
+                            </WrapPanel>
+                            <TextBox Style="{StaticResource Editor}" Text="{Binding TranslatedText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEdit}"
+                                     AutomationProperties.Name="번역문"/>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="중간 보고서">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Button Content="중간 보고서 생성" Command="{Binding GenerateIntermediateCommand}" IsEnabled="{Binding CanEdit}"
+                                        Style="{StaticResource Primary}" Margin="0,0,10,0"/>
+                                <CheckBox Content="녹음 중 자동 생성" IsChecked="{Binding AutoReports}" Margin="0,0,10,0"/>
+                                <ComboBox Width="186" ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshot}"
+                                          AutomationProperties.Name="중간 보고서 시점">
+                                    <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding CreatedAt.LocalDateTime, StringFormat=yyyy.MM.dd HH:mm:ss}"/></DataTemplate></ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </WrapPanel>
+                            <TextBox Style="{StaticResource Editor}" Text="{Binding SelectedSnapshot.Markdown, Mode=OneWay}" IsReadOnly="True"
+                                     AutomationProperties.Name="중간 보고서 본문"/>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="최종 보고서">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <ComboBox Width="140" ItemsSource="{Binding ReportChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
+                                          SelectedValue="{Binding ReportType}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
+                                <Button Content="보고서 생성" Command="{Binding GenerateReportCommand}" IsEnabled="{Binding CanNavigate}"
+                                        Style="{StaticResource Primary}" Margin="0,0,9,0"/>
+                                <ComboBox x:Name="ReportViewMode" SelectedIndex="0" Width="140" SelectionChanged="ChangeReportView" AutomationProperties.Name="보고서 보기 모드">
+                                    <ComboBoxItem Content="미리보기"/><ComboBoxItem Content="마크다운 편집"/><ComboBoxItem Content="구조화 편집"/>
+                                </ComboBox>
+                            </WrapPanel>
+                            <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanNavigate}">
+                                <ComboBox Width="188" ItemsSource="{Binding Revisions}" SelectedItem="{Binding SelectedRevision}" AutomationProperties.Name="보고서 수정 이력">
+                                    <ComboBox.ItemTemplate><DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding SavedAt.LocalDateTime, StringFormat=MM.dd HH:mm}" Margin="0,0,5,0"/>
+                                            <TextBlock Text="{Binding Reason}"/>
+                                        </StackPanel>
+                                    </DataTemplate></ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <Button Content="복원" Command="{Binding RestoreRevisionCommand}" Margin="5,0,8,0"/>
+                                <Button Content="DOCX" Tag="Docx" Click="ExportReport" Margin="0,0,5,0"/>
+                                <Button Content="HTML" Tag="Html" Click="ExportReport" Margin="0,0,5,0"/>
+                                <Button Content="Markdown" Tag="Markdown" Click="ExportReport" Margin="0,0,5,0"/>
+                                <Button Content="폴더 열기" Command="{Binding OpenFolderCommand}"/>
+                            </WrapPanel>
+                            <Grid>
+                                <FlowDocumentScrollViewer x:Name="ReportPreview" VerticalScrollBarVisibility="Auto" IsToolBarVisible="False"/>
+                                <TextBox x:Name="MarkdownEditor" Visibility="Collapsed" Style="{StaticResource Editor}" FontFamily="Consolas, Malgun Gothic"
+                                         Text="{Binding Markdown, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditReport}"
+                                         AutomationProperties.Name="보고서 마크다운"/>
+                                <DockPanel x:Name="StructuredPanel" Visibility="Collapsed" IsEnabled="{Binding CanEditReport}">
+                                    <Button DockPanel.Dock="Bottom" Content="편집 내용 저장" Click="SaveStructured" Style="{StaticResource Primary}"
+                                            HorizontalAlignment="Right" Margin="0,8,0,0"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="StructuredFields"/></ScrollViewer>
+                                </DockPanel>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+                <Border x:Name="AssistantDrawer" Visibility="Collapsed" PreviewKeyDown="AssistantDrawerKeyDown" HorizontalAlignment="Right" Width="380"
+                        Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                        CornerRadius="14" Padding="16" FontSize="14" KeyboardNavigation.TabNavigation="Cycle">
+                    <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="닫기" Click="ToggleAssistant" Margin="6,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="채팅 지우기" Click="ClearAssistant"
+                                    IsEnabled="{Binding CanUseAssistant}"/>
+                            <TextBlock Text="AI 어시스턴트" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                            <TextBlock x:Name="AssistantLoading" Text="답변 준비 중…" Visibility="Collapsed"
+                                       Style="{StaticResource Caption}" Margin="0,0,0,8"/>
+                            <DockPanel IsEnabled="{Binding CanUseAssistant}">
+                                <Button DockPanel.Dock="Right" Content="보내기" Style="{StaticResource Primary}"
+                                        Click="SendAssistant" Margin="8,0,0,0" VerticalAlignment="Bottom"/>
+                                <TextBox x:Name="AssistantInput" AutomationProperties.Name="AI 메시지"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="112"
+                                         VerticalScrollBarVisibility="Auto" PreviewKeyDown="AssistantInputKeyDown"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <ScrollViewer x:Name="AssistantScroll" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <StackPanel x:Name="AssistantQuickActions" IsEnabled="{Binding CanUseAssistant}">
+                                    <Button Content="더 자세히 요약해줘" Click="SendQuickAction" Margin="0,0,0,7"/>
+                                    <Button Content="파트너링 양식으로 변경" Click="SendQuickAction" Margin="0,0,0,7"/>
+                                    <Button Content="핵심 액션아이템 보강" Click="SendQuickAction" Margin="0,0,0,7"/>
+                                    <Button Content="치환 등록: 지란명 → 질환명" Click="SendQuickAction"/>
+                                </StackPanel>
+                                <StackPanel x:Name="AssistantMessages"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>

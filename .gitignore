@@ -1,0 +1,21 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+*.user
+*.suo
+TestResults/
+artifacts/
+*.binlog
+.DS_Store
+.env
+.env.*
+*.local.json
+aliases.json
+Sessions/
+Deleted Sessions/
+
+# Local credentials and packaged releases
+credentials.dat
+settings.json
+/publish/

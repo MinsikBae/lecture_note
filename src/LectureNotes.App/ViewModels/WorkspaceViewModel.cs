@@ -1,0 +1,473 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows.Data;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LectureNotes.App.Services;
+using LectureNotes.Core;
+using LectureNotes.Core.Services;
+
+namespace LectureNotes.App.ViewModels;
+
+public sealed record Choice<T>(T Value, string Label);
+
+public sealed record SessionRow(SavedLecture Lecture)
+{
+    public string Title => Lecture.Title;
+    public string Date => Lecture.CreatedAt.ToLocalTime().ToString("yyyy.MM.dd HH:mm");
+    public string Duration => TimeSpan.FromSeconds(Lecture.DurationSeconds).ToString(@"hh\:mm\:ss");
+    public string Style => Lecture.FinalReport?.Style is { } style
+        ? WorkspaceViewModel.ReportTypes.First(choice => choice.Value == style).Label
+        : "기록";
+}
+
+public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
+{
+    private readonly HttpClient _http = OpenAIClient.CreateHttpClient();
+    private readonly AppSettingsStore _settingsStore = new();
+    private readonly DpapiCredentialStore _credentials = new();
+    private readonly ObservableCollection<SessionRow> _sessions = [];
+    private readonly AudioPlaybackService _playback = new();
+    private LectureArchiveStore _archive = new();
+    private DesktopSettings _settings = new();
+    private SavedLecture? _lecture;
+    private CancellationTokenSource? _operationCancellation;
+    private Task _operation = Task.CompletedTask;
+    private FinalReport? _lastSavedReport;
+    private bool _loading;
+    private bool _dirty;
+    private bool _saving;
+    private CancellationTokenSource? _autosave;
+    private bool _closingWorkspace;
+
+    [ObservableProperty] private string _title = "";
+    [ObservableProperty] private string _sourceText = "";
+    [ObservableProperty] private string _translatedText = "";
+    [ObservableProperty] private string _markdown = "";
+    [ObservableProperty] private string _search = "";
+    [ObservableProperty] private string _status = "준비";
+    [ObservableProperty] private string _captureStatus = "대기";
+    [ObservableProperty] private string _elapsed = "00:00:00";
+    [ObservableProperty] private double _level;
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isRecording;
+    [ObservableProperty] private bool _isPaused;
+    [ObservableProperty] private bool _autoReports = true;
+    [ObservableProperty] private bool _translatedPlayback = true;
+    [ObservableProperty] private CaptureSourceMode _captureSource;
+    [ObservableProperty] private SupportedLanguage _sourceLanguage;
+    [ObservableProperty] private SupportedLanguage _targetLanguage = SupportedLanguage.Korean;
+    [ObservableProperty] private ReportStyle? _reportType;
+    [ObservableProperty] private SessionRow? _selectedSession;
+    [ObservableProperty] private IntermediateReport? _selectedSnapshot;
+    [ObservableProperty] private ReportRevision? _selectedRevision;
+    [ObservableProperty] private double _playbackPosition;
+    [ObservableProperty] private double _playbackDuration;
+    [ObservableProperty] private string _playbackTime = "00:00 / 00:00";
+
+    public static IReadOnlyList<Choice<ReportStyle?>> ReportTypes { get; } =
+    [
+        new(null, "자동 감지"), new(ReportStyle.Meeting, "회의록"), new(ReportStyle.Partnering, "파트너링"),
+        new(ReportStyle.SeminarBrief, "세미나 요약"), new(ReportStyle.SeminarFull, "세미나 전체")
+    ];
+
+    public IReadOnlyList<Choice<ReportStyle?>> ReportChoices => ReportTypes;
+    public IReadOnlyList<Choice<CaptureSourceMode>> CaptureChoices { get; } =
+    [
+        new(CaptureSourceMode.Microphone, "마이크"), new(CaptureSourceMode.SystemAudio, "시스템 오디오"),
+        new(CaptureSourceMode.Both, "마이크 + 시스템")
+    ];
+    public IReadOnlyList<Choice<SupportedLanguage>> TargetChoices { get; } =
+    [
+        new(SupportedLanguage.Korean, "한국어"), new(SupportedLanguage.English, "영어"),
+        new(SupportedLanguage.Japanese, "일본어"), new(SupportedLanguage.Chinese, "중국어")
+    ];
+    public IReadOnlyList<Choice<SupportedLanguage>> SourceChoices =>
+        [new(SupportedLanguage.Auto, "자동 감지"), .. TargetChoices];
+
+    public ICollectionView Sessions { get; }
+    public ObservableCollection<IntermediateReport> Snapshots { get; } = [];
+    public ObservableCollection<ReportRevision> Revisions { get; } = [];
+    public AliasStore Aliases { get; } = new();
+    public SavedLecture? Lecture => _lecture;
+    public bool CanNavigate => !IsRecording && !IsBusy && !_saving;
+    public bool CanEdit => _lecture is not null && (!IsBusy || IsRecording);
+    public bool CanConfigure => !IsRecording && !IsBusy;
+    public bool CanEditReport => _lecture is not null && CanConfigure;
+    public DesktopSettings CurrentSettings => _settings with { Core = CaptureSettings(), TargetLanguage = TargetLanguage };
+
+    public WorkspaceViewModel()
+    {
+        Sessions = CollectionViewSource.GetDefaultView(_sessions);
+        Sessions.Filter = item => item is SessionRow row &&
+            row.Title.Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    public async Task InitializeAsync()
+    {
+        try { ApplySettings(_settingsStore.Load(), persist: false); }
+        catch (Exception error) { SetError("설정을 불러올 수 없습니다", error); }
+        try { await Aliases.LoadAsync(); }
+        catch (Exception error) { SetError("치환 사전을 불러올 수 없습니다", error); }
+        try
+        {
+            foreach (var lecture in await _archive.ListAsync())
+                _sessions.Add(new(lecture));
+            SetLecture(_sessions.FirstOrDefault()?.Lecture);
+        }
+        catch (Exception error) { SetError("기록을 불러올 수 없습니다", error); }
+    }
+
+    public void ApplySettings(DesktopSettings value, bool persist = true)
+    {
+        if (persist) _settingsStore.Save(value);
+        _settings = value;
+        _archive = new(documentsRoot: value.Core.StorageFolder);
+        CaptureSource = value.Core.CaptureSource;
+        SourceLanguage = value.Core.SourceLanguage;
+        TargetLanguage = value.TargetLanguage;
+        AutoReports = value.Core.IntermediateReportsEnabled;
+        TranslatedPlayback = value.Core.RealtimePlaybackEnabled;
+    }
+
+    private AppSettings CaptureSettings() => _settings.Core with
+    {
+        SourceLanguage = SourceLanguage, CaptureSource = CaptureSource,
+        LiveMode = LiveTranscriptionMode.CostEfficient,
+        AutoPauseMinutes = AppSettings.DefaultAutoPauseMinutes,
+        TranslationModel = AppSettings.ProductionModel,
+        FinalReportModel = AppSettings.ProductionModel,
+        IntermediateReportModel = AppSettings.ProductionModel,
+        FinalReasoningEffort = AppSettings.ProductionReasoningEffort,
+        IntermediateReportsEnabled = AutoReports, RealtimePlaybackEnabled = TranslatedPlayback
+    };
+
+    partial void OnSearchChanged(string value)
+    {
+        _loading = true;
+        try { Sessions.Refresh(); }
+        finally { _loading = false; }
+    }
+    partial void OnTitleChanged(string value) => MarkDirty();
+    partial void OnSourceTextChanged(string value) => MarkDirty();
+    partial void OnTranslatedTextChanged(string value) => MarkDirty();
+    partial void OnMarkdownChanged(string value) => MarkDirty();
+    partial void OnIsBusyChanged(bool value) => NotifyState();
+    partial void OnIsRecordingChanged(bool value)
+    {
+        NotifyState();
+        OnPropertyChanged(nameof(NeedsAudioUpdates));
+    }
+    partial void OnSelectedSessionChanged(SessionRow? value)
+    {
+        if (!_loading && value is not null && value.Lecture.Id != _lecture?.Id)
+            _ = SelectAsync(value);
+    }
+    partial void OnTranslatedPlaybackChanged(bool value)
+    {
+        if (!value) _playback.StopTranslated();
+    }
+
+    private void NotifyState()
+    {
+        OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanEdit));
+        OnPropertyChanged(nameof(CanConfigure));
+        OnPropertyChanged(nameof(CanEditReport));
+        OnPropertyChanged(nameof(CanUseAssistant));
+        OnPropertyChanged(nameof(HasRecord));
+        ScheduleAutosave();
+    }
+
+    private void MarkDirty()
+    {
+        if (_loading || _lecture is null)
+            return;
+        _dirty = true;
+        ScheduleAutosave();
+    }
+
+    private void ScheduleAutosave()
+    {
+        _autosave?.Cancel();
+        if (!_closingWorkspace && _dirty && !_saving && !IsBusy)
+            _ = AutosaveAsync();
+    }
+
+    private async Task AutosaveAsync()
+    {
+        using var pending = new CancellationTokenSource();
+        _autosave = pending;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), pending.Token);
+            _autosave = null;
+            await SaveAsync();
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            _autosave?.Cancel();
+            SetError("변경 사항을 저장할 수 없습니다", error);
+        }
+        finally
+        {
+            if (ReferenceEquals(_autosave, pending)) _autosave = null;
+        }
+    }
+
+    private void SetLecture(SavedLecture? lecture)
+    {
+        _playback.CloseFile();
+        UpdatePlayback();
+        OnPropertyChanged(nameof(NeedsAudioUpdates));
+        _loading = true;
+        try
+        {
+            _lecture = lecture;
+            _lastSavedReport = lecture?.FinalReport;
+            Title = lecture?.Title ?? "";
+            SourceText = lecture is null ? "" : EffectiveSource(lecture);
+            TranslatedText = lecture?.TranslatedTranscript ?? "";
+            Markdown = lecture?.FinalReport?.Markdown ?? "";
+            ReportType = lecture?.FinalReport?.Style;
+            SetSelection(lecture);
+            RefreshReportLists();
+            Elapsed = TimeSpan.FromSeconds(lecture?.DurationSeconds ?? 0).ToString(@"hh\:mm\:ss");
+            _dirty = false;
+        }
+        finally { _loading = false; }
+        OnPropertyChanged(nameof(Lecture));
+        NotifyState();
+    }
+
+    private void SetSelection(SavedLecture? lecture) =>
+        SelectedSession = _sessions.FirstOrDefault(x => x.Lecture.Id == lecture?.Id);
+
+    private void RefreshReportLists()
+    {
+        Snapshots.Clear();
+        foreach (var item in _lecture?.IntermediateReports.Reverse() ?? [])
+            Snapshots.Add(item);
+        SelectedSnapshot = Snapshots.FirstOrDefault();
+        Revisions.Clear();
+        foreach (var item in _lecture?.ReportRevisions?.Reverse() ?? [])
+            Revisions.Add(item);
+        SelectedRevision = Revisions.FirstOrDefault();
+    }
+
+    private static string EffectiveSource(SavedLecture lecture) =>
+        string.IsNullOrEmpty(lecture.FinalTranscript) ? lecture.SourceTranscript : lecture.FinalTranscript;
+
+    private SavedLecture Snapshot()
+    {
+        var lecture = _lecture ?? throw new InvalidOperationException("먼저 기록을 선택하세요.");
+        if (lecture.FinalReport?.Markdown != Markdown && (lecture.FinalReport is not null || Markdown.Length > 0))
+        {
+            var report = (lecture.FinalReport ?? new FinalReport { Style = ReportType ?? ReportStyle.Meeting })
+                with { Markdown = Markdown };
+            lecture = ParseDrafts(lecture with { FinalReport = report });
+        }
+
+        return lecture with
+        {
+            Title = string.IsNullOrWhiteSpace(Title) ? "제목 없는 기록" : Title.Trim(),
+            SourceTranscript = lecture.FinalTranscript.Length == 0 || SourceText.Length == 0 ? SourceText : lecture.SourceTranscript,
+            FinalTranscript = lecture.FinalTranscript.Length == 0 ? "" : SourceText,
+            TranslatedTranscript = TranslatedText,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+    }
+
+    public async Task SaveAsync()
+    {
+        if (!_dirty || _lecture is null || _saving)
+            return;
+        var reportAtStart = _lecture.FinalReport;
+        var snapshot = Snapshot();
+        if (reportAtStart is { } previous && previous != snapshot.FinalReport)
+            snapshot = snapshot with { ReportRevisions = AddRevision(_lecture, "마크다운 편집 전").ReportRevisions };
+        var playback = _lecture.AudioPath;
+        if (!string.Equals(snapshot.SessionFolderPath, _archive.GetSessionFolder(snapshot), StringComparison.OrdinalIgnoreCase))
+            _playback.CloseFile();
+
+        _saving = true;
+        _dirty = false;
+        NotifyState();
+        try
+        {
+            var saved = await _archive.SaveAsync(snapshot);
+            // A structured edit can replace the in-memory draft while the archive is writing.
+            var current = _lecture ?? snapshot;
+            var reportChanged = !ReferenceEquals(current.FinalReport, reportAtStart);
+            _lecture = current with
+            {
+                AudioPath = saved.AudioPath, SessionFolderPath = saved.SessionFolderPath,
+                FinalReport = reportChanged ? current.FinalReport : saved.FinalReport,
+                MeetingReportDraft = reportChanged ? current.MeetingReportDraft : saved.MeetingReportDraft,
+                SeminarReportDraft = reportChanged ? current.SeminarReportDraft : saved.SeminarReportDraft,
+                ReportRevisions = reportChanged ? current.ReportRevisions : saved.ReportRevisions
+            };
+            if (!string.Equals(playback, saved.AudioPath, StringComparison.OrdinalIgnoreCase))
+                _playback.CloseFile();
+            UpdateList(saved);
+            if (snapshot.FinalReport != _lastSavedReport)
+            {
+                _lastSavedReport = snapshot.FinalReport;
+                RefreshReportLists();
+            }
+        }
+        catch
+        {
+            _dirty = true;
+            throw;
+        }
+        finally
+        {
+            _saving = false;
+            NotifyState();
+        }
+    }
+
+    private void UpdateList(SavedLecture saved)
+    {
+        _loading = true;
+        try
+        {
+            var existing = _sessions.FirstOrDefault(x => x.Lecture.Id == saved.Id);
+            if (existing is not null) _sessions.Remove(existing);
+            _sessions.Insert(0, new(saved));
+            SetSelection(saved);
+        }
+        finally { _loading = false; }
+    }
+
+    private Task SelectAsync(SessionRow row) => RunAsync(async _ =>
+    {
+        await SaveAsync();
+        SetLecture(row.Lecture);
+    });
+
+    [RelayCommand]
+    private Task NewSessionAsync() => RunAsync(_ => CreateAsync("제목 없는 기록"));
+
+    public Task PasteAsync(string title, string text) => RunAsync(_ => CreateAsync(title, text));
+
+    private async Task CreateAsync(string title, string text = "")
+    {
+        await SaveAsync();
+        SetLecture(new SavedLecture { Title = title, SourceTranscript = text, PastedMinutes = text.Length == 0 ? null : text });
+        MarkDirty();
+        await SaveAsync();
+    }
+
+    public Task RenameAsync(SessionRow row, string title) => RunAsync(async _ =>
+    {
+        await SaveAsync();
+        SetLecture(_sessions.FirstOrDefault(x => x.Lecture.Id == row.Lecture.Id)?.Lecture ?? row.Lecture);
+        Title = title;
+        await SaveAsync();
+    });
+
+    public Task DeleteAsync(SessionRow row) => RunAsync(async _ =>
+    {
+        await SaveAsync();
+        await _archive.DeleteAsync(row.Lecture.Id);
+        var item = _sessions.FirstOrDefault(x => x.Lecture.Id == row.Lecture.Id);
+        if (item is not null) _sessions.Remove(item);
+        if (_lecture?.Id == row.Lecture.Id) SetLecture(_sessions.FirstOrDefault()?.Lecture);
+    });
+
+    public void ApplyAliases()
+    {
+        SourceText = Aliases.ApplyReplacements(SourceText);
+        TranslatedText = Aliases.ApplyReplacements(TranslatedText);
+        Status = "현재 기록에 치환 사전을 적용했습니다.";
+    }
+
+    public async Task AddAliasAsync(string before, string after)
+    {
+        if (string.IsNullOrWhiteSpace(before))
+            throw new ArgumentException("수정 전 문구를 입력하세요.");
+        var existing = Aliases.Entries.FirstOrDefault(item => item.Before == before.Trim());
+        await Aliases.UpsertAsync((existing ?? new AliasEntry()) with { Before = before.Trim(), After = after.Trim(), Enabled = true });
+        Status = "치환 규칙을 저장했습니다.";
+    }
+
+    private OpenAIClient Client()
+    {
+        var key = _credentials.Load();
+        if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("설정에서 OpenAI API 키를 저장하세요.");
+        return new(_http, key, Aliases);
+    }
+
+    private void AddUsage(IEnumerable<UsageRecord> records)
+    {
+        var incoming = records.ToArray();
+        if (_lecture is not { } lecture || incoming.Length == 0) return;
+        _lecture = lecture with { Usage = new UsageLedger { Records = [.. lecture.Usage?.Records ?? [], .. incoming] } };
+        MarkDirty();
+    }
+
+    public Task RunAsync(Func<CancellationToken, Task> action)
+    {
+        if (IsBusy || _saving) return Task.CompletedTask;
+        _operation = PerformAsync(action);
+        return _operation;
+    }
+
+    private async Task PerformAsync(Func<CancellationToken, Task> action)
+    {
+        using var cancellation = new CancellationTokenSource();
+        _operationCancellation = cancellation;
+        IsBusy = true;
+        try { await action(cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { Status = "작업을 취소했습니다."; }
+        catch (Exception error) { SetError("작업을 완료할 수 없습니다", error); }
+        finally
+        {
+            _operationCancellation = null;
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void Cancel() => _operationCancellation?.Cancel();
+
+    public void SetError(string context, Exception error)
+    {
+        Status = error switch
+        {
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden }
+                => "OpenAI 연결이 거부되었습니다. API 키와 모델 접근 권한을 확인하세요.",
+            HttpRequestException => "OpenAI 요청에 실패했습니다. 네트워크 연결과 API 계정 상태를 확인하세요.",
+            OperationCanceledException => "요청 시간이 초과되었습니다.",
+            _ => $"{context} · {error.Message}"
+        };
+    }
+
+    public async Task CloseAsync()
+    {
+        _closingWorkspace = true;
+        _autosave?.Cancel();
+        Cancel();
+        await _operation;
+        if (IsRecording) await StopCaptureAsync(cancelLive: true);
+        while (_saving) await Task.Delay(30);
+        await SaveAsync();
+        _settingsStore.Save(CurrentSettings);
+    }
+
+    public void ResumeAutosave()
+    {
+        _closingWorkspace = false;
+        ScheduleAutosave();
+    }
+
+    public void Dispose()
+    {
+        _autosave?.Cancel();
+        _playback.Dispose();
+        _http.Dispose();
+    }
+}

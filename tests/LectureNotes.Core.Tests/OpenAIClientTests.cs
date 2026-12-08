@@ -1,0 +1,136 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using LectureNotes.Core.Services;
+
+namespace LectureNotes.Core.Tests;
+
+public sealed class OpenAIClientTests
+{
+    [Fact]
+    public async Task StreamsDeltasAndUsesCompletedResponseAndUsage()
+    {
+        const string events = """
+            data: {"type":"response.output_text.delta","delta":"임시"}
+
+            data: {"type":"response.completed","response":{"output":[{"content":[{"type":"output_text","text":"최종 결과"}]}],"usage":{"input_tokens":50,"output_tokens":20,"input_tokens_details":{"cached_tokens":8},"output_tokens_details":{"reasoning_tokens":5}}}}
+
+            data: [DONE]
+
+            """;
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            Assert.Equal("/v1/responses", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Assert.False(body.RootElement.GetProperty("store").GetBoolean());
+            Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
+            Assert.Equal("gpt-6-luna", body.RootElement.GetProperty("model").GetString());
+            Assert.Equal("low", body.RootElement.GetProperty("reasoning").GetProperty("effort").GetString());
+            return Sse(events);
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+        var deltas = new List<string>();
+        var result = await client.GenerateFinalAsync(new SavedLecture { SourceTranscript = "회의 내용" },
+            ReportStyle.Meeting, onDelta: deltas.Add);
+        Assert.Equal("최종 결과", result.Markdown);
+        Assert.Equal("임시", Assert.Single(deltas));
+        var usage = Assert.Single(client.Usage.Records);
+        Assert.Equal(50L, usage.InputTokens);
+        Assert.Equal(8L, usage.CachedInputTokens);
+        Assert.Equal(5L, usage.ReasoningTokens);
+        Assert.True(usage.HasReturnedTokenCounts);
+    }
+
+    [Fact]
+    public async Task PrematureEofFailsAndKoreanTranslationSkipsTheNetwork()
+    {
+        using var http = new HttpClient(new Handler((_, _) =>
+            Task.FromResult(Sse("data: {\"type\":\"response.output_text.delta\",\"delta\":\"부분\"}\n\n"))));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+        Assert.Equal("원문", await client.TranslateAsync("원문", SupportedLanguage.Korean));
+        Assert.Empty(client.Usage.Records);
+        await Assert.ThrowsAsync<EndOfStreamException>(() => client.StreamResponseAsync("example", "입력", "최종 보고서"));
+        Assert.Empty(client.Usage.Records);
+    }
+
+    [Fact]
+    public async Task AssistantUsesStrictSchemaAndParsesAllRecordActions()
+    {
+        const string reply = """
+            {"markdown":"**답변**","actions":[
+              {"type":"add_alias","before":"지란명","after":"질환명"},
+              {"type":"change_report_style","style":"Partnering","regenerate":true},
+              {"type":"update_report","markdown":"## 요약"},
+              {"type":"update_title","title":"새 제목"},
+              {"type":"apply_replacements"}
+            ]}
+            """;
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/v1/responses", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var root = body.RootElement;
+            Assert.Equal("gpt-6-luna", root.GetProperty("model").GetString());
+            Assert.Equal("low", root.GetProperty("reasoning").GetProperty("effort").GetString());
+            Assert.False(root.GetProperty("store").GetBoolean());
+            var format = root.GetProperty("text").GetProperty("format");
+            Assert.Equal("json_schema", format.GetProperty("type").GetString());
+            Assert.True(format.GetProperty("strict").GetBoolean());
+            Assert.Equal(5, format.GetProperty("schema").GetProperty("properties").GetProperty("actions")
+                .GetProperty("items").GetProperty("anyOf").GetArrayLength());
+            using var input = JsonDocument.Parse(root.GetProperty("input").GetString()!);
+            Assert.Equal("현재 기록", input.RootElement.GetProperty("record").GetProperty("title").GetString());
+            Assert.Equal("전사 원문", input.RootElement.GetProperty("record").GetProperty("source").GetString());
+            Assert.Equal("이전 질문", input.RootElement.GetProperty("history")[0].GetProperty("text").GetString());
+            Assert.Equal("새 요청", input.RootElement.GetProperty("request").GetString());
+            return AssistantResponse(reply);
+        }));
+
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+        var result = await client.AskAssistantAsync(
+            new SavedLecture { Title = "현재 기록", SourceTranscript = "전사 원문" }, "새 요청", [new("user", "이전 질문")]);
+
+        Assert.Equal("**답변**", result.Markdown);
+        Assert.Collection(result.Actions,
+            action => Assert.Equal(new AddAliasAction("지란명", "질환명"), Assert.IsType<AddAliasAction>(action)),
+            action => Assert.Equal(new ChangeReportStyleAction(ReportStyle.Partnering, true), Assert.IsType<ChangeReportStyleAction>(action)),
+            action => Assert.Equal(new UpdateReportAction("## 요약"), Assert.IsType<UpdateReportAction>(action)),
+            action => Assert.Equal(new UpdateTitleAction("새 제목"), Assert.IsType<UpdateTitleAction>(action)),
+            action => Assert.IsType<ApplyReplacementsAction>(action));
+    }
+
+    [Theory]
+    [InlineData("""{"type":"unknown"}""")]
+    [InlineData("""{"type":"add_alias","before":"","after":"질환명"}""")]
+    [InlineData("""{"type":"change_report_style","style":"Partnering","regenerate":"true"}""")]
+    public async Task AssistantRejectsMalformedOrUnsupportedActions(string action)
+    {
+        var reply = "{\"markdown\":\"답변\",\"actions\":[" + action + "]}";
+        using var http = new HttpClient(new Handler((_, _) => Task.FromResult(AssistantResponse(reply))));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.AskAssistantAsync(new SavedLecture(), "요청"));
+    }
+
+    private static HttpResponseMessage AssistantResponse(string text) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            status = "completed",
+            output = new[] { new { content = new[] { new { type = "output_text", text } } } }
+        }), Encoding.UTF8, "application/json")
+    };
+
+    private static HttpResponseMessage Sse(string content) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(content, Encoding.UTF8, "text/event-stream")
+    };
+
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
+    }
+}

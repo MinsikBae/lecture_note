@@ -1,0 +1,106 @@
+name: Build Windows
+
+'on':
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build solution
+        run: dotnet build LectureNotes.sln --configuration Release --warnaserror
+      - name: Run tests
+        run: dotnet test LectureNotes.sln --configuration Release --no-build
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish self-contained executable
+        run: >-
+          dotnet publish src/LectureNotes.App/LectureNotes.App.csproj
+          --configuration Release --runtime ${{ matrix.rid }} --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:PublishTrimmed=false -p:DebugType=None
+          --output publish
+      - name: Package executable and portable ZIP
+        shell: pwsh
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unexpected = @(Get-ChildItem publish -File -Recurse | Where-Object Name -ne 'LectureNotes.exe')
+          if (!(Test-Path publish/LectureNotes.exe -PathType Leaf) -or $unexpected.Count -gt 0) {
+            throw 'Publish output is not a standalone executable.'
+          }
+          New-Item -ItemType Directory artifacts | Out-Null
+          $name = "LectureNotes-$env:RID"
+          Copy-Item publish/LectureNotes.exe "artifacts/$name.exe"
+          Compress-Archive -LiteralPath "artifacts/$name.exe" -DestinationPath "artifacts/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LectureNotes-${{ matrix.rid }}
+          path: |
+            artifacts/LectureNotes-${{ matrix.rid }}.exe
+            artifacts/LectureNotes-${{ matrix.rid }}.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: publish
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: LectureNotes-*
+          path: artifacts
+          merge-multiple: true
+      - name: Attach executables and ZIPs to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $isVersionTag = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*'
+          $tag = if ($isVersionTag) { $env:GITHUB_REF_NAME } else { "v-preview-$env:GITHUB_RUN_ID" }
+          $files = @(
+            foreach ($rid in 'win-x64', 'win-arm64') {
+              foreach ($extension in 'exe', 'zip') {
+                (Get-Item "artifacts/LectureNotes-$rid.$extension" -ErrorAction Stop).FullName
+              }
+            }
+          )
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } elseif ($isVersionTag) {
+            gh release create $tag @files --verify-tag --generate-notes
+          } else {
+            gh release create $tag @files --target $env:GITHUB_SHA --prerelease --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release failed for $tag." }
