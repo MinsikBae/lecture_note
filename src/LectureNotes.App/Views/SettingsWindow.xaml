@@ -1,7 +1,7 @@
 <Window x:Class="LectureNotes.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Icon="pack://application:,,,/Assets/AppIcon.ico" Title="설정" Width="700" Height="720" MinWidth="530" MinHeight="500"
+        Icon="pack://application:,,,/Assets/AppIcon.png" Title="설정" Width="700" Height="720" MinWidth="530" MinHeight="500"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <DockPanel Margin="17">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
