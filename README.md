@@ -3,7 +3,7 @@
 강의·세미나·회의를 녹음하고 전사·번역·요약까지 한 번에 정리하는 Windows 11용 데스크톱 앱입니다.  
 기존 녹음 파일을 불러오거나 회의 메모를 붙여넣어 보고서를 만들 수도 있습니다.
 
-![Lecture Notes Windows 실행 화면](docs/screenshots/main-window.png)
+![Lecture Notes Windows 실행 화면](docs/screenshots/app-showcase.png)
 
 ---
 
