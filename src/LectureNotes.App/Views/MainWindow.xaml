@@ -189,38 +189,33 @@
                     <TabItem Header="최종 보고서">
                         <DockPanel>
                             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <ComboBox Width="140" ItemsSource="{Binding ReportChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
-                                          SelectedValue="{Binding ReportType}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
+                                <ComboBox Width="140" ItemsSource="{Binding ReportChoices}" DisplayMemberPath="Label"
+                                          SelectedItem="{Binding SelectedReportChoice}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
+                                <ComboBox Width="118" ItemsSource="{Binding SummaryDetailChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
+                                          SelectedValue="{Binding DetailedSummary}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="요약 상세도"/>
                                 <Button Content="보고서 생성" Command="{Binding GenerateReportCommand}" IsEnabled="{Binding CanNavigate}"
                                         Style="{StaticResource Primary}" Margin="0,0,9,0"/>
                                 <ComboBox x:Name="ReportViewMode" SelectedIndex="0" Width="140" SelectionChanged="ChangeReportView" AutomationProperties.Name="보고서 보기 모드">
-                                    <ComboBoxItem Content="미리보기"/><ComboBoxItem Content="마크다운 편집"/><ComboBoxItem Content="구조화 편집"/>
+                                    <ComboBoxItem Content="미리보기"/><ComboBoxItem Content="노션 템플릿"/>
                                 </ComboBox>
                             </WrapPanel>
                             <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanNavigate}">
-                                <ComboBox Width="188" ItemsSource="{Binding Revisions}" SelectedItem="{Binding SelectedRevision}" AutomationProperties.Name="보고서 수정 이력">
-                                    <ComboBox.ItemTemplate><DataTemplate>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding SavedAt.LocalDateTime, StringFormat=MM.dd HH:mm}" Margin="0,0,5,0"/>
-                                            <TextBlock Text="{Binding Reason}"/>
-                                        </StackPanel>
-                                    </DataTemplate></ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <Button Content="복원" Command="{Binding RestoreRevisionCommand}" Margin="5,0,8,0"/>
+                                <Button Content="편집 초기화" Click="ResetReportEdits" Margin="0,0,8,0"
+                                        Visibility="{Binding HasReportEditHistory, Converter={StaticResource BoolVisibility}}"/>
                                 <Button Content="DOCX" Tag="Docx" Click="ExportReport" Margin="0,0,5,0"/>
                                 <Button Content="HTML" Tag="Html" Click="ExportReport" Margin="0,0,5,0"/>
-                                <Button Content="Markdown" Tag="Markdown" Click="ExportReport" Margin="0,0,5,0"/>
+                                <Button Content="노션 템플릿" Tag="Markdown" Click="ExportReport" Margin="0,0,5,0"/>
+                                <Button Content="녹음본 저장" Click="SaveAudio" IsEnabled="{Binding CanSaveAudio}" Margin="0,0,5,0"/>
                                 <Button Content="폴더 열기" Command="{Binding OpenFolderCommand}"/>
                             </WrapPanel>
                             <Grid>
                                 <FlowDocumentScrollViewer x:Name="ReportPreview" VerticalScrollBarVisibility="Auto" IsToolBarVisible="False"/>
-                                <TextBox x:Name="MarkdownEditor" Visibility="Collapsed" Style="{StaticResource Editor}" FontFamily="Consolas, Malgun Gothic"
-                                         Text="{Binding Markdown, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditReport}"
-                                         AutomationProperties.Name="보고서 마크다운"/>
-                                <DockPanel x:Name="StructuredPanel" Visibility="Collapsed" IsEnabled="{Binding CanEditReport}">
-                                    <Button DockPanel.Dock="Bottom" Content="편집 내용 저장" Click="SaveStructured" Style="{StaticResource Primary}"
-                                            HorizontalAlignment="Right" Margin="0,8,0,0"/>
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="StructuredFields"/></ScrollViewer>
+                                <DockPanel x:Name="NotionPanel" Visibility="Collapsed">
+                                    <Button DockPanel.Dock="Top" Content="복사" Click="CopyNotionTemplate"
+                                            HorizontalAlignment="Right" Margin="0,0,0,6"/>
+                                    <TextBox Style="{StaticResource Editor}" FontFamily="Consolas, Malgun Gothic"
+                                             Text="{Binding Markdown, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditReport}"
+                                             AutomationProperties.Name="노션 템플릿 마크다운"/>
                                 </DockPanel>
                             </Grid>
                         </DockPanel>

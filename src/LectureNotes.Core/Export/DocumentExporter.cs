@@ -17,7 +17,7 @@ public enum DocumentFormat { Markdown, Html, Docx }
 
 public static class DocumentExporter
 {
-    public static async Task ExportAsync(string destination, FinalReport report, DocumentFormat format,
+    public static async Task ExportAsync(string destination, FinalReport report, LectureNotes.Core.Export.DocumentFormat format,
         MeetingReportDraft? meeting = null, SeminarReportDraft? seminar = null, string? templatePath = null,
         CancellationToken cancellationToken = default)
     {
@@ -27,14 +27,14 @@ public static class DocumentExporter
             ? ReportMarkdownRenderer.Render(seminar ?? new())
             : ReportMarkdownRenderer.Render(meeting ?? new());
         var metadata = isSeminar ? SeminarFields(seminar) : MeetingFields(meeting, report.CounterpartyName);
-        if (format is DocumentFormat.Markdown or DocumentFormat.Html)
+        if (format is LectureNotes.Core.Export.DocumentFormat.Markdown or LectureNotes.Core.Export.DocumentFormat.Html)
         {
-            var output = format == DocumentFormat.Markdown ? markdown : ToHtml(markdown, metadata);
+            var output = format == LectureNotes.Core.Export.DocumentFormat.Markdown ? markdown : ToHtml(markdown, metadata);
             await AtomicFile.WriteAsync(destination, Encoding.UTF8.GetBytes(output), cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (format != DocumentFormat.Docx)
+        if (format != LectureNotes.Core.Export.DocumentFormat.Docx)
             throw new ArgumentOutOfRangeException(nameof(format));
         if (templatePath is not null && string.Equals(ResolveFile(templatePath), ResolveFile(destination),
                 StringComparison.OrdinalIgnoreCase))

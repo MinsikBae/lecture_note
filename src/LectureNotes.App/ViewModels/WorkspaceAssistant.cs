@@ -52,7 +52,7 @@ public sealed partial class WorkspaceViewModel
                 return "기록 제목 변경";
             case UpdateReportAction update:
                 var current = AddRevision(Snapshot(), "AI 보고서 수정 전");
-                var report = (current.FinalReport ?? new FinalReport { Style = ReportType ?? ReportStyle.Meeting }) with
+                var report = (current.FinalReport ?? new FinalReport { Style = FinalReportStyle(ReportType, DetailedSummary) }) with
                 {
                     Markdown = Aliases.ApplyReplacements(update.Markdown),
                     GeneratedBy = AppSettings.ProductionModel,
@@ -79,7 +79,7 @@ public sealed partial class WorkspaceViewModel
                     };
                 }
                 SetReport(SyncAssistantDrafts(previous with { FinalReport = changed }));
-                var style = ReportTypes.First(choice => choice.Value == change.Style).Label;
+                var style = SessionRow.ReportStyleLabel(change.Style);
                 return change.Regenerate ? $"{style} 보고서 재생성" : $"보고서 양식 변경 · {style}";
             default:
                 throw new InvalidOperationException("지원하지 않는 AI 작업입니다.");

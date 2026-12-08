@@ -64,11 +64,11 @@ public sealed partial class WorkspaceViewModel
         try
         {
             var detection = ReportType is null ? await client.DetectReportAsync(lecture, cancellationToken: token) : null;
-            var style = ReportType ?? detection?.Style ?? ReportStyle.Meeting;
+            var style = FinalReportStyle(ReportType ?? detection?.Style, DetailedSummary);
             var report = await client.GenerateFinalAsync(lecture, style, CaptureSettings(),
-                detailedMeeting: style == ReportStyle.Meeting, counterparty: detection?.CounterpartyName,
-                cancellationToken: token);
-            SetReport(ParseDrafts(AddRevision(lecture, "재생성 전") with { FinalReport = report }));
+                detailedMeeting: style == ReportStyle.Meeting && DetailedSummary, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            SetReport(ParseDrafts(AddRevision(_lecture ?? lecture, "재생성 전") with { FinalReport = report }));
             Status = "최종 보고서를 저장했습니다.";
         }
         finally
@@ -85,6 +85,9 @@ public sealed partial class WorkspaceViewModel
     }
 
     private static bool IsSeminar(ReportStyle? style) => style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
+
+    private static ReportStyle FinalReportStyle(ReportStyle? style, bool detailed) =>
+        IsSeminar(style) ? (detailed ? ReportStyle.SeminarFull : ReportStyle.SeminarBrief) : ReportStyle.Meeting;
 
     private static SavedLecture ParseDrafts(SavedLecture lecture)
     {
@@ -106,44 +109,29 @@ public sealed partial class WorkspaceViewModel
     {
         _lecture = lecture;
         Markdown = lecture.FinalReport?.Markdown ?? "";
-        ReportType = lecture.FinalReport?.Style;
         RefreshReportLists();
         MarkDirty();
         OnPropertyChanged(nameof(Lecture));
     }
 
-    [RelayCommand]
-    private Task RestoreRevisionAsync() => RunAsync(async _ =>
-    {
-        if (SelectedRevision is not { } revision) return;
-        var lecture = AddRevision(Snapshot(), "복원 전");
-        SetReport(lecture with
-        {
-            FinalReport = revision.Report, MeetingReportDraft = revision.MeetingDraft, SeminarReportDraft = revision.SeminarDraft
-        });
-        await SaveAsync();
-        Status = "보고서 버전을 복원했습니다.";
-    });
-
-    public SavedLecture ReportSnapshot() => Snapshot();
-
-    public void UpdateStructured(ReportStyle style, MeetingReportDraft? meeting, SeminarReportDraft? seminar,
-        bool saveRevision)
+    public async Task ResetReportEditsAsync()
     {
         var lecture = Snapshot();
-        if (saveRevision) lecture = AddRevision(lecture, "구조화 편집 전");
-        var report = (lecture.FinalReport ?? new FinalReport { GeneratedBy = "수동 편집" }) with
+        if (lecture.ReportRevisions?.OrderBy(revision => revision.SavedAt).FirstOrDefault() is not { } original)
+            return;
+
+        SetReport(lecture with
         {
-            Style = style,
-            Markdown = IsSeminar(style) ? ReportMarkdownRenderer.Render(seminar ?? new())
-                : ReportMarkdownRenderer.Render(meeting ?? new())
-        };
-        _lecture = lecture with { FinalReport = report, MeetingReportDraft = meeting, SeminarReportDraft = seminar };
-        Markdown = report.Markdown;
-        MarkDirty();
+            FinalReport = original.Report,
+            MeetingReportDraft = original.MeetingDraft,
+            SeminarReportDraft = original.SeminarDraft,
+            ReportRevisions = []
+        });
+        await SaveAsync();
+        Status = "보고서 편집 내용을 초기화했습니다.";
     }
 
-    public Task ExportAsync(string path, LectureNotes.Core.Export.DocumentFormat format) => RunAsync(async token =>
+    public async Task<string> ExportAsync(string path, LectureNotes.Core.Export.DocumentFormat format, CancellationToken token)
     {
         var lecture = Snapshot();
         var report = lecture.FinalReport ?? throw new InvalidOperationException("먼저 보고서를 작성하세요.");
@@ -157,7 +145,19 @@ public sealed partial class WorkspaceViewModel
         await Task.Run(() => DocumentExporter.ExportAsync(path, report, format, lecture.MeetingReportDraft,
             lecture.SeminarReportDraft, template, token), token);
         Status = $"내보내기 완료 · {Path.GetFileName(path)}";
-    });
+        return report.Markdown;
+    }
+
+    public async Task SaveAudioAsync(string path, CancellationToken token)
+    {
+        await SaveAsync();
+        var lecture = _lecture ?? throw new InvalidOperationException("저장된 기록을 선택하세요.");
+        if (!File.Exists(lecture.AudioPath))
+            throw new InvalidOperationException("저장된 오디오가 없습니다.");
+
+        await DocumentExporter.ExportAudioAsync(path, lecture, token);
+        Status = "녹음본을 저장했습니다.";
+    }
 
     [RelayCommand]
     private Task OpenFolderAsync() => RunAsync(async _ =>

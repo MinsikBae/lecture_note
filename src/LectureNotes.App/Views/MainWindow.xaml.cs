@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using LectureNotes.App.ViewModels;
-using LectureNotes.Core.Export;
+using LectureNotes.Core.Services;
 using Microsoft.Win32;
 
 namespace LectureNotes.App.Views;
@@ -55,10 +55,6 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(WorkspaceViewModel.Lecture)) ResetAssistantForRecord();
         if (e.PropertyName == nameof(WorkspaceViewModel.NeedsAudioUpdates)) SyncAudioTimer();
-        if (e.PropertyName is nameof(WorkspaceViewModel.Lecture) or nameof(WorkspaceViewModel.ReportType))
-        {
-            if (ReportViewMode.SelectedIndex == 2) PopulateStructured();
-        }
         if (e.PropertyName == nameof(WorkspaceViewModel.Markdown) && ReportViewMode.SelectedIndex == 0)
             ReportPreview.Document = MarkdownPreview.Create(_workspace.Markdown);
         if (e.PropertyName == nameof(WorkspaceViewModel.IsPaused))
@@ -141,48 +137,121 @@ public partial class MainWindow : Window
 
     private void ChangeReportView(object sender, SelectionChangedEventArgs e)
     {
-        if (ReportPreview is not null) ShowReportView();
+        if (ReportPreview is not null && NotionPanel is not null) ShowReportView();
     }
 
     private void ShowReportView()
     {
         var mode = ReportViewMode.SelectedIndex;
         ReportPreview.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
-        MarkdownEditor.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
-        StructuredPanel.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
+        NotionPanel.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
         if (mode == 0) ReportPreview.Document = MarkdownPreview.Create(_workspace.Markdown);
-        if (mode == 2) PopulateStructured();
     }
 
-    private async void ExportReport(object sender, RoutedEventArgs e)
+    private void CopyNotionTemplate(object sender, RoutedEventArgs e)
     {
-        if (_workspace.Lecture is null || string.IsNullOrWhiteSpace(_workspace.Markdown))
+        if (string.IsNullOrWhiteSpace(_workspace.Markdown))
         {
             _workspace.Status = "먼저 보고서를 작성하세요.";
             return;
         }
 
-        var format = Enum.Parse<LectureNotes.Core.Export.DocumentFormat>((string)((Button)sender).Tag);
-        var extension = format switch { LectureNotes.Core.Export.DocumentFormat.Docx => "docx", LectureNotes.Core.Export.DocumentFormat.Html => "html", _ => "md" };
-        var dialog = new SaveFileDialog
-        {
-            FileName = LectureNotes.Core.Services.LectureArchiveStore.SanitizeTitle(_workspace.Title),
-            DefaultExt = "." + extension, Filter = $"{format} (*.{extension})|*.{extension}",
-            InitialDirectory = _workspace.Lecture.SessionFolderPath ?? ""
-        };
-        if (dialog.ShowDialog(this) == true) await _workspace.ExportAsync(dialog.FileName, format);
+        CopyMarkdown(_workspace.Markdown, saved: false);
     }
+
+    private void CopyMarkdown(string markdown, bool saved)
+    {
+        try
+        {
+            Clipboard.SetText(markdown);
+            _workspace.Status = saved ? "노션 템플릿을 저장하고 클립보드에 복사했습니다."
+                : "노션 템플릿을 클립보드에 복사했습니다.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException error)
+        {
+            _workspace.SetError(saved ? "노션 템플릿을 저장했지만 클립보드에 복사할 수 없습니다"
+                : "클립보드에 복사할 수 없습니다", error);
+        }
+    }
+
+    private async void ResetReportEdits(object sender, RoutedEventArgs e) =>
+        await _workspace.RunAsync(async _ =>
+        {
+            if (!_workspace.HasReportEditHistory) return;
+            if (MessageBox.Show(this, "편집 내용을 초기화하고 처음 생성된 보고서로 되돌릴까요?",
+                "편집 초기화", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                await _workspace.ResetReportEditsAsync();
+        });
+
+    private async void ExportReport(object sender, RoutedEventArgs e) =>
+        await _workspace.RunAsync(async token =>
+        {
+            if (_workspace.Lecture is not { } lecture || string.IsNullOrWhiteSpace(_workspace.Markdown))
+            {
+                _workspace.Status = "먼저 보고서를 작성하세요.";
+                return;
+            }
+
+            var format = Enum.Parse<LectureNotes.Core.Export.DocumentFormat>((string)((Button)sender).Tag);
+            var extension = format switch
+            {
+                LectureNotes.Core.Export.DocumentFormat.Docx => ".docx",
+                LectureNotes.Core.Export.DocumentFormat.Html => ".html",
+                _ => ".md"
+            };
+            var label = format == LectureNotes.Core.Export.DocumentFormat.Markdown ? "노션 템플릿" : format.ToString();
+            var dialog = new SaveFileDialog
+            {
+                FileName = LectureArchiveStore.SanitizeTitle(_workspace.Title),
+                DefaultExt = extension, Filter = $"{label} (*{extension})|*{extension}",
+                InitialDirectory = lecture.SessionFolderPath ?? ""
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            var markdown = await _workspace.ExportAsync(dialog.FileName, format, token);
+            if (format == LectureNotes.Core.Export.DocumentFormat.Markdown)
+                CopyMarkdown(markdown, saved: true);
+        });
+
+    private async void SaveAudio(object sender, RoutedEventArgs e) =>
+        await _workspace.RunAsync(async token =>
+        {
+            if (_workspace.Lecture is not { AudioPath: { } source } lecture || !File.Exists(source))
+            {
+                _workspace.Status = "저장된 오디오가 없습니다.";
+                return;
+            }
+
+            var extension = Path.GetExtension(source);
+            var dialog = new SaveFileDialog
+            {
+                Title = "녹음본 저장",
+                FileName = LectureArchiveStore.SanitizeTitle(_workspace.Title) + extension,
+                DefaultExt = extension,
+                Filter = extension.Length == 0 ? "모든 파일|*.*" : $"녹음본 (*{extension})|*{extension}",
+                InitialDirectory = lecture.SessionFolderPath ?? ""
+            };
+            if (dialog.ShowDialog(this) == true)
+                await _workspace.SaveAudioAsync(dialog.FileName, token);
+        });
 
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (_allowClose) return;
+        if (e.Cancel || _allowClose) return;
         e.Cancel = true;
         if (_closing) return;
-        if ((_workspace.IsRecording || _workspace.IsBusy) &&
-            MessageBox.Show(this, "녹음 또는 처리 작업이 진행 중입니다. 작업을 중지하고 변경 내용을 저장한 뒤 종료할까요?",
-                "Lecture Notes 종료", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
-            != MessageBoxResult.Yes) return;
+        if (_workspace.IsRecording)
+        {
+            if (MessageBox.Show(this,
+                "세션 녹음 중입니다. 정말로 종료하시겠습니까?\n\n'예'를 누르면 현재까지의 녹음을 안전하게 저장한 뒤 종료합니다.",
+                "녹음 종료 확인", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                != MessageBoxResult.Yes) return;
+        }
+        else if (_workspace.IsBusy &&
+            MessageBox.Show(this, "보고서 생성 또는 전사 등의 작업이 진행 중입니다. 작업을 취소하고 종료할까요?",
+                "작업 종료 확인", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                != MessageBoxResult.Yes) return;
 
         _closing = true;
         IsEnabled = false;
@@ -198,7 +267,6 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             _workspace.SetError("종료 전에 변경 내용을 저장할 수 없습니다", error);
-            MessageBox.Show(this, _workspace.Status, "저장 오류", MessageBoxButton.OK, MessageBoxImage.Error);
             IsEnabled = true;
             _closing = false;
             _workspace.ResumeAutosave();

@@ -16,9 +16,15 @@ public sealed record SessionRow(SavedLecture Lecture)
     public string Title => Lecture.Title;
     public string Date => Lecture.CreatedAt.ToLocalTime().ToString("yyyy.MM.dd HH:mm");
     public string Duration => TimeSpan.FromSeconds(Lecture.DurationSeconds).ToString(@"hh\:mm\:ss");
-    public string Style => Lecture.FinalReport?.Style is { } style
-        ? WorkspaceViewModel.ReportTypes.First(choice => choice.Value == style).Label
-        : "기록";
+    public string Style => ReportStyleLabel(Lecture.FinalReport?.Style);
+
+    internal static string ReportStyleLabel(ReportStyle? style) => style switch
+    {
+        ReportStyle.Meeting => "회의록",
+        ReportStyle.Partnering => "파트너링",
+        ReportStyle.SeminarBrief or ReportStyle.SeminarFull => "세미나",
+        _ => "기록"
+    };
 }
 
 public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
@@ -57,21 +63,26 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     [ObservableProperty] private CaptureSourceMode _captureSource;
     [ObservableProperty] private SupportedLanguage _sourceLanguage;
     [ObservableProperty] private SupportedLanguage _targetLanguage = SupportedLanguage.Korean;
-    [ObservableProperty] private ReportStyle? _reportType;
+    [ObservableProperty] private Choice<ReportStyle?>? _selectedReportChoice = ReportTypes[0];
+    [ObservableProperty] private bool _detailedSummary;
     [ObservableProperty] private SessionRow? _selectedSession;
     [ObservableProperty] private IntermediateReport? _selectedSnapshot;
-    [ObservableProperty] private ReportRevision? _selectedRevision;
     [ObservableProperty] private double _playbackPosition;
     [ObservableProperty] private double _playbackDuration;
     [ObservableProperty] private string _playbackTime = "00:00 / 00:00";
 
-    public static IReadOnlyList<Choice<ReportStyle?>> ReportTypes { get; } =
+    private static readonly IReadOnlyList<Choice<ReportStyle?>> ReportTypes =
     [
-        new(null, "자동 감지"), new(ReportStyle.Meeting, "회의록"), new(ReportStyle.Partnering, "파트너링"),
-        new(ReportStyle.SeminarBrief, "세미나 요약"), new(ReportStyle.SeminarFull, "세미나 전체")
+        new(null, "자동 감지"), new(ReportStyle.Meeting, "회의록"), new(ReportStyle.SeminarBrief, "세미나")
     ];
 
     public IReadOnlyList<Choice<ReportStyle?>> ReportChoices => ReportTypes;
+    private ReportStyle? ReportType => SelectedReportChoice?.Value;
+
+    public IReadOnlyList<Choice<bool>> SummaryDetailChoices { get; } =
+    [
+        new(false, "기본 요약"), new(true, "상세 요약")
+    ];
     public IReadOnlyList<Choice<CaptureSourceMode>> CaptureChoices { get; } =
     [
         new(CaptureSourceMode.Microphone, "마이크"), new(CaptureSourceMode.SystemAudio, "시스템 오디오"),
@@ -87,9 +98,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public ICollectionView Sessions { get; }
     public ObservableCollection<IntermediateReport> Snapshots { get; } = [];
-    public ObservableCollection<ReportRevision> Revisions { get; } = [];
     public AliasStore Aliases { get; } = new();
     public SavedLecture? Lecture => _lecture;
+    public bool HasReportEditHistory => _lecture?.ReportRevisions is { Count: > 0 };
+    public bool CanSaveAudio => File.Exists(_lecture?.AudioPath);
     public bool CanNavigate => !IsRecording && !IsBusy && !_saving;
     public bool CanEdit => _lecture is not null && (!IsBusy || IsRecording);
     public bool CanConfigure => !IsRecording && !IsBusy;
@@ -171,6 +183,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     private void NotifyState()
     {
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanSaveAudio));
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(CanConfigure));
         OnPropertyChanged(nameof(CanEditReport));
@@ -230,7 +243,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             SourceText = lecture is null ? "" : EffectiveSource(lecture);
             TranslatedText = lecture?.TranslatedTranscript ?? "";
             Markdown = lecture?.FinalReport?.Markdown ?? "";
-            ReportType = lecture?.FinalReport?.Style;
+            var style = lecture?.FinalReport?.Style;
+            var reportType = style is null ? (ReportStyle?)null : FinalReportStyle(style, detailed: false);
+            SelectedReportChoice = ReportChoices.Single(choice => choice.Value == reportType);
+            DetailedSummary = style == ReportStyle.SeminarFull;
             SetSelection(lecture);
             RefreshReportLists();
             Elapsed = TimeSpan.FromSeconds(lecture?.DurationSeconds ?? 0).ToString(@"hh\:mm\:ss");
@@ -250,10 +266,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         foreach (var item in _lecture?.IntermediateReports.Reverse() ?? [])
             Snapshots.Add(item);
         SelectedSnapshot = Snapshots.FirstOrDefault();
-        Revisions.Clear();
-        foreach (var item in _lecture?.ReportRevisions?.Reverse() ?? [])
-            Revisions.Add(item);
-        SelectedRevision = Revisions.FirstOrDefault();
+        OnPropertyChanged(nameof(HasReportEditHistory));
     }
 
     private static string EffectiveSource(SavedLecture lecture) =>
@@ -264,7 +277,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         var lecture = _lecture ?? throw new InvalidOperationException("먼저 기록을 선택하세요.");
         if (lecture.FinalReport?.Markdown != Markdown && (lecture.FinalReport is not null || Markdown.Length > 0))
         {
-            var report = (lecture.FinalReport ?? new FinalReport { Style = ReportType ?? ReportStyle.Meeting })
+            var report = (lecture.FinalReport ?? new FinalReport { Style = FinalReportStyle(ReportType, DetailedSummary) })
                 with { Markdown = Markdown };
             lecture = ParseDrafts(lecture with { FinalReport = report });
         }
@@ -297,7 +310,6 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         try
         {
             var saved = await _archive.SaveAsync(snapshot);
-            // A structured edit can replace the in-memory draft while the archive is writing.
             var current = _lecture ?? snapshot;
             var reportChanged = !ReferenceEquals(current.FinalReport, reportAtStart);
             _lecture = current with
@@ -413,7 +425,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public Task RunAsync(Func<CancellationToken, Task> action)
     {
-        if (IsBusy || _saving) return Task.CompletedTask;
+        if (_closingWorkspace || IsBusy || _saving) return Task.CompletedTask;
         _operation = PerformAsync(action);
         return _operation;
     }
@@ -454,8 +466,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         _autosave?.Cancel();
         Cancel();
         await _operation;
-        if (IsRecording) await StopCaptureAsync(cancelLive: true);
         while (_saving) await Task.Delay(30);
+        if (IsRecording) await StopCaptureAsync(cancelLive: true);
         await SaveAsync();
         _settingsStore.Save(CurrentSettings);
     }
