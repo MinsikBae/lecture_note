@@ -34,7 +34,7 @@
                         </TextBlock>
                     </Grid>
                 </StackPanel>
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" IsEnabled="{Binding CanNavigate}">
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" IsEnabled="{Binding CanConfigure}">
                     <Button Content="치환 사전 (수정 전 → 수정 후)" Click="OpenAliases" Margin="0,0,0,7"/>
                     <Button Content="설정" Click="OpenSettings"/>
                 </StackPanel>
@@ -44,6 +44,8 @@
                         <DataTemplate>
                             <StackPanel>
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                <TextBlock Text="● 녹음 중" Foreground="{StaticResource Danger}" FontWeight="SemiBold" Margin="0,3,0,0"
+                                           Visibility="{Binding IsRecording, Converter={StaticResource BoolVisibility}}"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,5,0,8">
                                     <TextBlock Text="{Binding Date}" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="{Binding Duration}" Style="{StaticResource Caption}" Margin="9,0,0,0"/>
@@ -64,6 +66,38 @@
             </DockPanel>
         </Border>
         <DockPanel Grid.Column="1" Margin="24,20">
+            <Border DockPanel.Dock="Top" Background="#FFF1F2" BorderBrush="#FDA4AF" BorderThickness="1"
+                    CornerRadius="10" Padding="14,10" Margin="0,0,0,10"
+                    Visibility="{Binding IsRecording, Converter={StaticResource BoolVisibility}}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                        <Button Content="녹음 기록으로 이동" Command="{Binding GoToRecordingCommand}" IsEnabled="{Binding CanNavigate}"
+                                Visibility="{Binding IsViewingOtherRecordWhileRecording, Converter={StaticResource BoolVisibility}}"
+                                Padding="10,5" Margin="0,0,6,0"/>
+                        <Button Content="{Binding PauseLabel}" Command="{Binding PauseCommand}"
+                                IsEnabled="{Binding CanPauseCapture}" Padding="10,5" Margin="0,0,6,0"/>
+                        <Button Content="정지 및 저장" Command="{Binding StopCommand}" IsEnabled="{Binding CanStopCapture}"
+                                Foreground="{StaticResource Danger}" Padding="10,5"/>
+                    </StackPanel>
+                    <DockPanel VerticalAlignment="Center" TextElement.Foreground="#9F1239" TextElement.FontWeight="SemiBold">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding RecordingLabel}"/>
+                        <TextBlock DockPanel.Dock="Left" Text=" · "/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" FontFamily="Consolas"/>
+                        <TextBlock DockPanel.Dock="Right" Text=" · "/>
+                        <TextBlock Text="{Binding RecordingTitle}" TextTrimming="CharacterEllipsis" ToolTip="{Binding RecordingTitle}"/>
+                    </DockPanel>
+                </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Top" Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,10"
+                    Visibility="{Binding SilenceWarningVisible, Converter={StaticResource BoolVisibility}}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                        <Button Content="계속 녹음" Command="{Binding KeepRecordingCommand}" Style="{StaticResource Primary}" Padding="12,5" Margin="0,0,6,0"/>
+                        <Button Content="지금 정지 및 저장" Command="{Binding StopCommand}" IsEnabled="{Binding CanStopCapture}" Padding="12,5"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding SilenceWarningText}" Foreground="#92400E" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
             <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,12">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
@@ -89,25 +123,13 @@
                         </StackPanel>
                     </WrapPanel>
                     <WrapPanel>
-                        <Button x:Name="RecordButton" Content="● 녹음" Style="{StaticResource Record}" Command="{Binding RecordCommand}" Margin="0,0,7,0"/>
-                        <Button Content="일시정지" Command="{Binding PauseCommand}" IsEnabled="{Binding IsRecording}" Margin="0,0,7,0"/>
-                        <Button Content="정지" Command="{Binding StopCommand}" IsEnabled="{Binding IsRecording}" Margin="0,0,12,0"/>
-                        <TextBlock Text="{Binding Elapsed}" FontFamily="Consolas" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <Button Content="● 녹음" Style="{StaticResource Record}" Command="{Binding RecordCommand}"
+                                IsEnabled="{Binding CanConfigure}" Margin="0,0,7,0"/>
                         <ProgressBar Style="{StaticResource AudioMeter}" Width="80" Height="7" Maximum="1" Value="{Binding Level, Mode=OneWay}" Foreground="{StaticResource Accent}" Margin="0,0,10,0"
                                      VerticalAlignment="Center" AutomationProperties.Name="오디오 입력 레벨"/>
                         <Border Style="{StaticResource Pill}"><TextBlock Text="{Binding CaptureStatus}" Style="{StaticResource Caption}" TextWrapping="Wrap" MaxWidth="360"/></Border>
                     </WrapPanel>
                 </StackPanel>
-            </Border>
-            <Border DockPanel.Dock="Top" Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,10"
-                    Visibility="{Binding SilenceWarningVisible, Converter={StaticResource BoolVisibility}}">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
-                        <Button Content="계속 녹음" Command="{Binding KeepRecordingCommand}" Style="{StaticResource Primary}" Padding="12,5" Margin="0,0,6,0"/>
-                        <Button Content="지금 정지 및 저장" Command="{Binding StopCommand}" Padding="12,5"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding SilenceWarningText}" Foreground="#92400E" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                </DockPanel>
             </Border>
             <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Padding="10,6" Margin="0,10,0,0">
                 <DockPanel>
@@ -137,7 +159,7 @@
                                     </TextBlock>
                                 </Grid>
                                 <Button Content="다음 찾기" Click="FindTranscript" Margin="5,0,8,0"/>
-                                <Button Content="전체 재전사" Command="{Binding RetranscribeCommand}" IsEnabled="{Binding CanNavigate}"/>
+                                <Button Content="전체 재전사" Command="{Binding RetranscribeCommand}" IsEnabled="{Binding CanUseSavedRecord}"/>
                             </WrapPanel>
                             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8" IsEnabled="{Binding CanEdit}">
                                 <TextBlock Text="수정 전" Style="{StaticResource Caption}" Margin="0,0,5,0"/>
@@ -148,7 +170,7 @@
                             </WrapPanel>
                             <TextBlock DockPanel.Dock="Top" Text="{Binding LivePreview}" Foreground="{StaticResource Accent}"
                                        TextWrapping="Wrap" MaxHeight="54"/>
-                            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanNavigate}">
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanUseSavedRecord}">
                                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                                     <Button Content="재생" Command="{Binding PlayCommand}" Margin="0,0,5,0"/>
                                     <Button Content="일시정지" Command="{Binding PausePlaybackCommand}" Margin="0,0,5,0"/>
@@ -165,7 +187,7 @@
                     <TabItem Header="번역">
                         <DockPanel>
                             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <Button Content="번역 실행" Command="{Binding TranslateCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanNavigate}" Margin="0,0,12,0"/>
+                                <Button Content="번역 실행" Command="{Binding TranslateCommand}" Style="{StaticResource Primary}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,12,0"/>
                             </WrapPanel>
                             <TextBox Style="{StaticResource Editor}" Text="{Binding TranslatedText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEdit}"
                                      AutomationProperties.Name="번역문"/>
@@ -174,7 +196,7 @@
                     <TabItem Header="중간 보고서">
                         <DockPanel>
                             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <Button Content="중간 보고서 생성" Command="{Binding GenerateIntermediateCommand}" IsEnabled="{Binding CanEdit}"
+                                <Button Content="중간 보고서 생성" Command="{Binding GenerateIntermediateCommand}" IsEnabled="{Binding CanGenerateIntermediate}"
                                         Style="{StaticResource Primary}" Margin="0,0,10,0"/>
                                 <CheckBox Content="녹음 중 자동 생성" IsChecked="{Binding AutoReports}" Margin="0,0,10,0"/>
                                 <ComboBox Width="186" ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshot}"
@@ -190,16 +212,16 @@
                         <DockPanel>
                             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <ComboBox Width="140" ItemsSource="{Binding ReportChoices}" DisplayMemberPath="Label"
-                                          SelectedItem="{Binding SelectedReportChoice}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
+                                          SelectedItem="{Binding SelectedReportChoice}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
                                 <ComboBox Width="118" ItemsSource="{Binding SummaryDetailChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
-                                          SelectedValue="{Binding DetailedSummary}" IsEnabled="{Binding CanNavigate}" Margin="0,0,7,0" AutomationProperties.Name="요약 상세도"/>
-                                <Button Content="보고서 생성" Command="{Binding GenerateReportCommand}" IsEnabled="{Binding CanNavigate}"
+                                          SelectedValue="{Binding DetailedSummary}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="요약 상세도"/>
+                                <Button Content="보고서 생성" Command="{Binding GenerateReportCommand}" IsEnabled="{Binding CanUseSavedRecord}"
                                         Style="{StaticResource Primary}" Margin="0,0,9,0"/>
                                 <ComboBox x:Name="ReportViewMode" SelectedIndex="0" Width="140" SelectionChanged="ChangeReportView" AutomationProperties.Name="보고서 보기 모드">
                                     <ComboBoxItem Content="미리보기"/><ComboBoxItem Content="노션 템플릿"/>
                                 </ComboBox>
                             </WrapPanel>
-                            <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanNavigate}">
+                            <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" IsEnabled="{Binding CanUseSavedRecord}">
                                 <Button Content="편집 초기화" Click="ResetReportEdits" Margin="0,0,8,0"
                                         Visibility="{Binding HasReportEditHistory, Converter={StaticResource BoolVisibility}}"/>
                                 <Button Content="DOCX" Tag="Docx" Click="ExportReport" Margin="0,0,5,0"/>

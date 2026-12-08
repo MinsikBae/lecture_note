@@ -1,14 +1,17 @@
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.Input;
-using LectureNotes.App.Services;
 using LectureNotes.Core;
 using LectureNotes.Core.Export;
 using LectureNotes.Core.Reports;
+using LectureNotes.Core.Services;
 
 namespace LectureNotes.App.ViewModels;
 
 public sealed partial class WorkspaceViewModel
 {
+    public bool CanGenerateIntermediate => IsViewingRecording
+        ? !_stopping && !_captureFinalized && _recordingReportCancellation is null
+        : CanUseSavedRecord;
 
     [RelayCommand]
     private Task TranslateAsync() => RunAsync(async token =>
@@ -31,7 +34,9 @@ public sealed partial class WorkspaceViewModel
     });
 
     [RelayCommand]
-    private Task GenerateIntermediateAsync() => RunAsync(async token =>
+    private Task GenerateIntermediateAsync() => IsViewingRecording
+        ? GenerateRecordingIntermediateAsync()
+        : RunAsync(async token =>
     {
         RequireSource();
         var lecture = Snapshot();
@@ -39,11 +44,7 @@ public sealed partial class WorkspaceViewModel
         Status = "중간 보고서 생성 중";
         try
         {
-            var previous = lecture.IntermediateReports.LastOrDefault();
-            var source = EffectiveSource(lecture);
-            // Use the full current transcript so edited sections reach the next snapshot.
-            var snapshot = await client.GenerateIntermediateAsync(previous?.Markdown ?? "", source,
-                lecture.TranslatedTranscript, CaptureSettings(), source.Length, token);
+            var snapshot = await RequestIntermediateAsync(lecture, client, token);
             var current = _lecture ?? lecture;
             _lecture = current with { IntermediateReports = [.. current.IntermediateReports, snapshot] };
             RefreshReportLists();
@@ -53,6 +54,50 @@ public sealed partial class WorkspaceViewModel
         finally { AddUsage(client.Usage.Records); }
         await SaveAsync();
     });
+
+    private Task GenerateRecordingIntermediateAsync()
+    {
+        if (_stopping || _captureFinalized || !_recordingReportTask.IsCompleted || _recordingLecture is not { } lecture)
+            return Task.CompletedTask;
+        _recordingReportTask = GenerateAsync();
+        return _recordingReportTask;
+
+        async Task GenerateAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            _recordingReportCancellation = cancellation;
+            OnPropertyChanged(nameof(CanGenerateIntermediate));
+            try
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(EffectiveSource(lecture)))
+                    throw new InvalidOperationException("먼저 전사하거나 텍스트를 붙여넣으세요.");
+                var client = Client();
+                var snapshot = await RequestIntermediateAsync(lecture, client, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                UpdateRecording(current => WithUsage(current with
+                {
+                    IntermediateReports = [.. current.IntermediateReports, snapshot]
+                }, client.Usage.Records));
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) { if (IsViewingRecording) SetError("중간 보고서를 생성할 수 없습니다", error); }
+            finally
+            {
+                _recordingReportCancellation = null;
+                OnPropertyChanged(nameof(CanGenerateIntermediate));
+            }
+        }
+    }
+
+    private Task<IntermediateReport> RequestIntermediateAsync(SavedLecture lecture, OpenAIClient client,
+        CancellationToken token)
+    {
+        var previous = lecture.IntermediateReports.LastOrDefault();
+        var source = EffectiveSource(lecture);
+        return client.GenerateIntermediateAsync(previous?.Markdown ?? "", source,
+            lecture.TranslatedTranscript, CaptureSettings(), source.Length, token);
+    }
 
     [RelayCommand]
     private Task GenerateReportAsync() => RunAsync(async token =>

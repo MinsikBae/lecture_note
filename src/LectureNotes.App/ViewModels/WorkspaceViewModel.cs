@@ -11,7 +11,7 @@ namespace LectureNotes.App.ViewModels;
 
 public sealed record Choice<T>(T Value, string Label);
 
-public sealed record SessionRow(SavedLecture Lecture)
+public sealed record SessionRow(SavedLecture Lecture, bool IsRecording = false)
 {
     public string Title => Lecture.Title;
     public string Date => Lecture.CreatedAt.ToLocalTime().ToString("yyyy.MM.dd HH:mm");
@@ -101,18 +101,19 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     public AliasStore Aliases { get; } = new();
     public SavedLecture? Lecture => _lecture;
     public bool HasReportEditHistory => _lecture?.ReportRevisions is { Count: > 0 };
-    public bool CanSaveAudio => File.Exists(_lecture?.AudioPath);
-    public bool CanNavigate => !IsRecording && !IsBusy && !_saving;
-    public bool CanEdit => _lecture is not null && (!IsBusy || IsRecording);
-    public bool CanConfigure => !IsRecording && !IsBusy;
-    public bool CanEditReport => _lecture is not null && CanConfigure;
+    public bool CanSaveAudio => !IsViewingRecording && File.Exists(_lecture?.AudioPath);
+    public bool CanNavigate => !IsBusy && !_saving;
+    public bool CanUseSavedRecord => HasRecord && CanNavigate && !IsViewingRecording;
+    public bool CanEdit => HasRecord && CanNavigate && (!IsViewingRecording || !_stopping);
+    public bool CanConfigure => !IsRecording && CanNavigate;
+    public bool CanEditReport => CanUseSavedRecord;
     public DesktopSettings CurrentSettings => _settings with { Core = CaptureSettings(), TargetLanguage = TargetLanguage };
 
     public WorkspaceViewModel()
     {
         Sessions = CollectionViewSource.GetDefaultView(_sessions);
         Sessions.Filter = item => item is SessionRow row &&
-            row.Title.Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase);
+            (row.IsRecording || row.Title.Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase));
     }
 
     public async Task InitializeAsync()
@@ -187,6 +188,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanEdit));
         OnPropertyChanged(nameof(CanConfigure));
         OnPropertyChanged(nameof(CanEditReport));
+        OnPropertyChanged(nameof(CanUseSavedRecord));
+        OnPropertyChanged(nameof(CanGenerateIntermediate));
+        OnPropertyChanged(nameof(IsViewingOtherRecordWhileRecording));
         OnPropertyChanged(nameof(CanUseAssistant));
         OnPropertyChanged(nameof(HasRecord));
         ScheduleAutosave();
@@ -196,6 +200,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     {
         if (_loading || _lecture is null)
             return;
+        if (IsViewingRecording)
+        {
+            var updated = Snapshot();
+            var titleChanged = _recordingLecture!.Title != updated.Title;
+            _recordingLecture = _lecture = updated;
+            if (titleChanged)
+            {
+                OnPropertyChanged(nameof(RecordingTitle));
+                UpdateList(updated, recording: true);
+            }
+            return;
+        }
         _dirty = true;
         ScheduleAutosave();
     }
@@ -231,6 +247,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     private void SetLecture(SavedLecture? lecture)
     {
+        if (lecture?.Id == _recordingLectureId && _recordingLecture is not null)
+            lecture = _recordingLecture;
         _playback.CloseFile();
         UpdatePlayback();
         OnPropertyChanged(nameof(NeedsAudioUpdates));
@@ -243,13 +261,15 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             SourceText = lecture is null ? "" : EffectiveSource(lecture);
             TranslatedText = lecture?.TranslatedTranscript ?? "";
             Markdown = lecture?.FinalReport?.Markdown ?? "";
+            LivePreview = IsViewingRecording ? _recordingPreview : "";
             var style = lecture?.FinalReport?.Style;
             var reportType = style is null ? (ReportStyle?)null : FinalReportStyle(style, detailed: false);
             SelectedReportChoice = ReportChoices.Single(choice => choice.Value == reportType);
             DetailedSummary = style == ReportStyle.SeminarFull;
             SetSelection(lecture);
             RefreshReportLists();
-            Elapsed = TimeSpan.FromSeconds(lecture?.DurationSeconds ?? 0).ToString(@"hh\:mm\:ss");
+            if (!IsRecording)
+                Elapsed = TimeSpan.FromSeconds(lecture?.DurationSeconds ?? 0).ToString(@"hh\:mm\:ss");
             _dirty = false;
         }
         finally { _loading = false; }
@@ -310,16 +330,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         try
         {
             var saved = await _archive.SaveAsync(snapshot);
-            var current = _lecture ?? snapshot;
-            var reportChanged = !ReferenceEquals(current.FinalReport, reportAtStart);
-            _lecture = current with
-            {
-                AudioPath = saved.AudioPath, SessionFolderPath = saved.SessionFolderPath,
-                FinalReport = reportChanged ? current.FinalReport : saved.FinalReport,
-                MeetingReportDraft = reportChanged ? current.MeetingReportDraft : saved.MeetingReportDraft,
-                SeminarReportDraft = reportChanged ? current.SeminarReportDraft : saved.SeminarReportDraft,
-                ReportRevisions = reportChanged ? current.ReportRevisions : saved.ReportRevisions
-            };
+            _lecture = saved;
             if (!string.Equals(playback, saved.AudioPath, StringComparison.OrdinalIgnoreCase))
                 _playback.CloseFile();
             UpdateList(saved);
@@ -341,23 +352,33 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void UpdateList(SavedLecture saved)
+    private void UpdateList(SavedLecture saved, bool recording = false)
     {
         _loading = true;
         try
         {
             var existing = _sessions.FirstOrDefault(x => x.Lecture.Id == saved.Id);
             if (existing is not null) _sessions.Remove(existing);
-            _sessions.Insert(0, new(saved));
-            SetSelection(saved);
+            _sessions.Insert(recording || _sessions.FirstOrDefault()?.IsRecording != true ? 0 : 1,
+                new(saved, recording));
+            SetSelection(_lecture);
         }
         finally { _loading = false; }
     }
 
     private Task SelectAsync(SessionRow row) => RunAsync(async _ =>
     {
-        await SaveAsync();
-        SetLecture(row.Lecture);
+        try
+        {
+            await SaveAsync();
+            SetLecture(_sessions.FirstOrDefault(item => item.Lecture.Id == row.Lecture.Id)?.Lecture);
+        }
+        finally
+        {
+            _loading = true;
+            try { SetSelection(_lecture); }
+            finally { _loading = false; }
+        }
     });
 
     private static string DefaultDateTitle() => $"{DateTime.Now:yyMMdd}_";
@@ -385,6 +406,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public Task DeleteAsync(SessionRow row) => RunAsync(async _ =>
     {
+        if (IsRecordingSession(row)) { Status = RecordingDeleteMessage; return; }
         await SaveAsync();
         await _archive.DeleteAsync(row.Lecture.Id);
         var item = _sessions.FirstOrDefault(x => x.Lecture.Id == row.Lecture.Id);
@@ -394,6 +416,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public void ApplyAliases()
     {
+        if (!CanEdit) return;
         SourceText = Aliases.ApplyReplacements(SourceText);
         TranslatedText = Aliases.ApplyReplacements(TranslatedText);
         Status = "현재 기록에 치환 사전을 적용했습니다.";
@@ -419,9 +442,12 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     {
         var incoming = records.ToArray();
         if (_lecture is not { } lecture || incoming.Length == 0) return;
-        _lecture = lecture with { Usage = new UsageLedger { Records = [.. lecture.Usage?.Records ?? [], .. incoming] } };
+        _lecture = WithUsage(lecture, incoming);
         MarkDirty();
     }
+
+    private static SavedLecture WithUsage(SavedLecture lecture, IEnumerable<UsageRecord> records) =>
+        lecture with { Usage = new UsageLedger { Records = [.. lecture.Usage?.Records ?? [], .. records] } };
 
     public Task RunAsync(Func<CancellationToken, Task> action)
     {
@@ -467,6 +493,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         Cancel();
         await _operation;
         while (_saving) await Task.Delay(30);
+        _liveCancellation?.Cancel();
+        await _stopTask;
         if (IsRecording) await StopCaptureAsync(cancelLive: true);
         await SaveAsync();
         _settingsStore.Save(CurrentSettings);

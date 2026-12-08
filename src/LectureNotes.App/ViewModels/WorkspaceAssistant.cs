@@ -7,7 +7,7 @@ namespace LectureNotes.App.ViewModels;
 public sealed partial class WorkspaceViewModel
 {
     public bool HasRecord => _lecture is not null;
-    public bool CanUseAssistant => HasRecord && CanNavigate;
+    public bool CanUseAssistant => CanUseSavedRecord;
 
     public Task AskAssistantAsync(string message, IReadOnlyList<AssistantTurn> history,
         Action<string> showReply, Action<string> confirmAction)

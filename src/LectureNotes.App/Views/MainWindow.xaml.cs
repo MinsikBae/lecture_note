@@ -57,8 +57,6 @@ public partial class MainWindow : Window
         if (e.PropertyName == nameof(WorkspaceViewModel.NeedsAudioUpdates)) SyncAudioTimer();
         if (e.PropertyName == nameof(WorkspaceViewModel.Markdown) && ReportViewMode.SelectedIndex == 0)
             ReportPreview.Document = MarkdownPreview.Create(_workspace.Markdown);
-        if (e.PropertyName == nameof(WorkspaceViewModel.IsPaused))
-            RecordButton.Content = _workspace.IsPaused ? "● 녹음 재개" : "● 녹음";
     }
 
     private async void ImportAudio(object sender, RoutedEventArgs e)
@@ -90,6 +88,12 @@ public partial class MainWindow : Window
     private async void DeleteSession(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not SessionRow row) return;
+        if (_workspace.IsRecordingSession(row))
+        {
+            MessageBox.Show(this, WorkspaceViewModel.RecordingDeleteMessage, "기록 삭제",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         if (MessageBox.Show(this, $"‘{row.Title}’ 기록을 목록에서 삭제할까요? 저장 폴더의 파일은 유지됩니다.",
             "기록 삭제", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
             await _workspace.DeleteAsync(row);
