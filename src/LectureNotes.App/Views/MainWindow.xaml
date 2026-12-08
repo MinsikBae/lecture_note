@@ -229,7 +229,7 @@
                 </TabControl>
                 <Border x:Name="AssistantDrawer" Visibility="Collapsed" PreviewKeyDown="AssistantDrawerKeyDown" HorizontalAlignment="Right" Width="380"
                         Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                        CornerRadius="14" Padding="16" FontSize="14" KeyboardNavigation.TabNavigation="Cycle">
+                        CornerRadius="14" Padding="16" TextElement.FontSize="14" KeyboardNavigation.TabNavigation="Cycle">
                     <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
