@@ -42,7 +42,7 @@ public sealed partial class WorkspaceViewModel
         {
             case AddAliasAction alias:
                 await AddAliasAsync(alias.Before, alias.After);
-                ApplyRecordReplacements(text => text.Replace(alias.Before.Trim(), alias.After.Trim(), StringComparison.Ordinal));
+                ApplyRecordReplacements(text => text.Replace(alias.Before.Trim(), alias.After.Trim(), StringComparison.OrdinalIgnoreCase));
                 return $"치환 등록 · {alias.Before} → {alias.After}";
             case ApplyReplacementsAction:
                 ApplyRecordReplacements(Aliases.ApplyReplacements);
