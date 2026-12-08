@@ -17,7 +17,7 @@ public static class ReportMarkdownRenderer
         var wrapUp = new List<string>();
         Add(wrapUp, "###", "정리", draft.WrapUp);
         Add(wrapUp, "###", "후속 조치", string.Join("\n", draft.FollowUps.Where(x => !string.IsNullOrWhiteSpace(x.Task))
-            .Select(x => "- " + string.Join(" · ", new[] { x.Task, x.Owner, x.DueDate }.Where(y => !string.IsNullOrWhiteSpace(y)))));
+            .Select(x => "- " + string.Join(" · ", new[] { x.Task, x.Owner, x.DueDate }.Where(y => !string.IsNullOrWhiteSpace(y))))));
         Add(sections, "##", "Wrap-up 및 추후 팔로업", string.Join("\n\n", wrapUp));
         if (draft.PastedMinutes.Length > 0)
             Add(sections, "##", "상세 진행 내용", draft.PastedMinutes);
