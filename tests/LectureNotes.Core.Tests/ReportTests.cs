@@ -129,7 +129,7 @@ public sealed class DocumentExporterTests
             Style = style,
             Markdown = "# 검토 자료\n\n## 논의\n\n- **핵심 내용**\n  - 세부 항목\n\n| 항목 | 상태 |\n| --- | --- |\n| 검토 | 진행 중 |"
         };
-        await DocumentExporter.ExportAsync(destination, report, DocumentFormat.Docx,
+        await DocumentExporter.ExportAsync(destination, report, LectureNotes.Core.Export.DocumentFormat.Docx,
             new MeetingReportDraft { Location = "회의실" }, new SeminarReportDraft { TrainingDate = "2026-01-05" });
         using var doc = WordprocessingDocument.Open(destination, false);
         Assert.Empty(new OpenXmlValidator().Validate(doc));
@@ -151,12 +151,12 @@ public sealed class DocumentExporterTests
             doc.AddMainDocumentPart().Document = new W.Document(new W.Body(new W.Paragraph(new W.Run(new W.Text("서식 머리말")))));
         var report = new FinalReport { Markdown = "# 보고서 제목" };
         var destination = temp.FilePath("report.docx");
-        await DocumentExporter.ExportAsync(destination, report, DocumentFormat.Docx, templatePath: template);
+        await DocumentExporter.ExportAsync(destination, report, LectureNotes.Core.Export.DocumentFormat.Docx, templatePath: template);
         using var result = WordprocessingDocument.Open(destination, false);
         Assert.Contains("서식 머리말", result.MainDocumentPart!.Document.InnerText);
         Assert.Contains("보고서 제목", result.MainDocumentPart.Document.InnerText);
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            DocumentExporter.ExportAsync(template, report, DocumentFormat.Docx, templatePath: template));
+            DocumentExporter.ExportAsync(template, report, LectureNotes.Core.Export.DocumentFormat.Docx, templatePath: template));
     }
 
     [Fact]
@@ -165,8 +165,8 @@ public sealed class DocumentExporterTests
         using var temp = new TemporaryDirectory();
         const string text = "# 보고서\n\n<script>alert(1)</script>\n\n[위험](javascript:alert%281%29)";
         var report = new FinalReport { Markdown = text };
-        await DocumentExporter.ExportAsync(temp.FilePath("report.md"), report, DocumentFormat.Markdown);
-        await DocumentExporter.ExportAsync(temp.FilePath("report.html"), report, DocumentFormat.Html);
+        await DocumentExporter.ExportAsync(temp.FilePath("report.md"), report, LectureNotes.Core.Export.DocumentFormat.Markdown);
+        await DocumentExporter.ExportAsync(temp.FilePath("report.html"), report, LectureNotes.Core.Export.DocumentFormat.Html);
         Assert.Equal(text, await File.ReadAllTextAsync(temp.FilePath("report.md")));
         var html = await File.ReadAllTextAsync(temp.FilePath("report.html"));
         Assert.Contains("lang=\"ko\"", html);
