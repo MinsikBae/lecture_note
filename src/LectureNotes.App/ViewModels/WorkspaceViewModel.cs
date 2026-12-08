@@ -348,8 +348,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         SetLecture(row.Lecture);
     });
 
+    private static string DefaultDateTitle() => $"{DateTime.Now:yyMMdd}_";
+
     [RelayCommand]
-    private Task NewSessionAsync() => RunAsync(_ => CreateAsync("제목 없는 기록"));
+    private Task NewSessionAsync() => RunAsync(_ => CreateAsync(DefaultDateTitle()));
 
     public Task PasteAsync(string title, string text) => RunAsync(_ => CreateAsync(title, text));
 

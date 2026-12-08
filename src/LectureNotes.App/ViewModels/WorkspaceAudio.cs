@@ -37,8 +37,8 @@ public sealed partial class WorkspaceViewModel
         {
             if (_lecture is null || _lecture.AudioPath is not null || !string.IsNullOrWhiteSpace(SourceText) ||
                 _lecture.FinalReport is not null)
-                await CreateAsync(_lecture is null || string.IsNullOrWhiteSpace(Title) ? "새 녹음" :
-                    string.IsNullOrWhiteSpace(SourceText) && _lecture.AudioPath is null ? Title : $"{Title} · 새 녹음");
+                await CreateAsync(_lecture is null || string.IsNullOrWhiteSpace(Title) ? DefaultDateTitle() :
+                    string.IsNullOrWhiteSpace(SourceText) && _lecture.AudioPath is null ? Title : DefaultDateTitle());
 
             _playback.CloseFile();
             var settings = CaptureSettings();
