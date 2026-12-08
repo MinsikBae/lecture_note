@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <DockPanel Margin="17">
         <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <Button DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings" Style="{StaticResource Primary}" IsDefault="True"/>
+            <Button x:Name="SaveSettingsButton" DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings" Style="{StaticResource Primary}" IsDefault="True"/>
             <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,8,0"/>
         </DockPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -38,22 +38,40 @@
                         </DockPanel>
                     </StackPanel>
                 </Border>
+                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                    <StackPanel>
+                        <TextBlock Text="기본 문서 정보" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                        <TextBlock Text="우리 회사" Style="{StaticResource Caption}"/>
+                        <TextBox x:Name="DefaultCompany" Margin="0,4,0,8" AutomationProperties.Name="우리 회사"/>
+                        <TextBlock Text="기본 작성자" Style="{StaticResource Caption}"/>
+                        <TextBox x:Name="DefaultAuthor" Margin="0,4,0,8" AutomationProperties.Name="기본 작성자"/>
+                        <TextBlock Text="기본 검토자" Style="{StaticResource Caption}"/>
+                        <TextBox x:Name="DefaultReviewer" Margin="0,4,0,8" AutomationProperties.Name="기본 검토자"/>
+                    </StackPanel>
+                </Border>
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Text="DOCX 템플릿 (선택)" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="TemplateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                         <TextBlock Text="회의록" Style="{StaticResource Caption}"/>
                         <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="MeetingTemplate" Margin="6,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="MeetingTemplate" Margin="6,0,0,0"
+                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
                             <TextBox x:Name="MeetingTemplate" AutomationProperties.Name="회의록 템플릿 경로"/>
                         </DockPanel>
                         <TextBlock Text="파트너링" Style="{StaticResource Caption}"/>
                         <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="PartneringTemplate" Margin="6,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="PartneringTemplate" Margin="6,0,0,0"
+                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
                             <TextBox x:Name="PartneringTemplate" AutomationProperties.Name="파트너링 템플릿 경로"/>
                         </DockPanel>
                         <TextBlock Text="세미나" Style="{StaticResource Caption}"/>
                         <DockPanel Margin="0,0,0,6">
                             <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="SeminarTemplate" Margin="6,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="SeminarTemplate" Margin="6,0,0,0"
+                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
                             <TextBox x:Name="SeminarTemplate" AutomationProperties.Name="세미나 템플릿 경로"/>
                         </DockPanel>
                     </StackPanel>

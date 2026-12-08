@@ -73,7 +73,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     private static readonly IReadOnlyList<Choice<ReportStyle?>> ReportTypes =
     [
-        new(null, "자동 감지"), new(ReportStyle.Meeting, "회의록"), new(ReportStyle.SeminarBrief, "세미나")
+        new(null, "자동 감지"), new(ReportStyle.Meeting, "회의록"),
+        new(ReportStyle.Partnering, "파트너링"), new(ReportStyle.SeminarBrief, "세미나")
     ];
 
     public IReadOnlyList<Choice<ReportStyle?>> ReportChoices => ReportTypes;
@@ -141,6 +142,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         TargetLanguage = value.TargetLanguage;
         AutoReports = value.Core.IntermediateReportsEnabled;
         TranslatedPlayback = value.Core.RealtimePlaybackEnabled;
+        RefreshDocumentInfo();
     }
 
     private AppSettings CaptureSettings() => _settings.Core with
@@ -265,7 +267,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             var style = lecture?.FinalReport?.Style;
             var reportType = style is null ? (ReportStyle?)null : FinalReportStyle(style, detailed: false);
             SelectedReportChoice = ReportChoices.Single(choice => choice.Value == reportType);
-            DetailedSummary = style == ReportStyle.SeminarFull;
+            DetailedSummary = style == ReportStyle.SeminarFull || lecture?.FinalReport?.IsDetailedSummary == true;
             SetSelection(lecture);
             RefreshReportLists();
             if (!IsRecording)
@@ -274,6 +276,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         }
         finally { _loading = false; }
         OnPropertyChanged(nameof(Lecture));
+        RefreshDocumentInfo();
         NotifyState();
     }
 
@@ -338,6 +341,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             {
                 _lastSavedReport = snapshot.FinalReport;
                 RefreshReportLists();
+                RefreshDocumentInfo();
             }
         }
         catch

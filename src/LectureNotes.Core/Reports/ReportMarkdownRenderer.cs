@@ -35,6 +35,16 @@ public static class ReportMarkdownRenderer
         return string.Join("\n\n", sections);
     }
 
+    public static string MeetingAttendees(MeetingReportDraft? draft)
+    {
+        if (draft?.ParticipantMetadata is not { IsExplicit: true } participants)
+            return draft?.Attendees ?? "";
+        return string.Join("\n", participants.Counterparties.Prepend(participants.Own)
+            .Where(group => !string.IsNullOrWhiteSpace(group.Attendees) || !string.IsNullOrWhiteSpace(group.Company))
+            .Select(group => string.Join(" · ", new[] { group.Company, group.Attendees }
+                .Where(value => !string.IsNullOrWhiteSpace(value)))));
+    }
+
     public static string ToHtml(string markdown) => Markdown.ToHtml(markdown, Pipeline);
 
     private static void Add(List<string> sections, string marker, string heading, string? body = null)

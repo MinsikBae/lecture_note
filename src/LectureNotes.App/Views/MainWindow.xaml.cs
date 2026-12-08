@@ -54,10 +54,15 @@ public partial class MainWindow : Window
     private void WorkspaceChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(WorkspaceViewModel.Lecture)) ResetAssistantForRecord();
+        if (e.PropertyName == nameof(WorkspaceViewModel.HasRecord) && !_workspace.HasRecord)
+            DocumentInfoToggle.IsChecked = false;
         if (e.PropertyName == nameof(WorkspaceViewModel.NeedsAudioUpdates)) SyncAudioTimer();
         if (e.PropertyName == nameof(WorkspaceViewModel.Markdown) && ReportViewMode.SelectedIndex == 0)
             ReportPreview.Document = MarkdownPreview.Create(_workspace.Markdown);
     }
+
+    private void RefreshDocumentDefault(object sender, RoutedEventArgs e) =>
+        ((TextBox)sender).GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
 
     private async void ImportAudio(object sender, RoutedEventArgs e)
     {

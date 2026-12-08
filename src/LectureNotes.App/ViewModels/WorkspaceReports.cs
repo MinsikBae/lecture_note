@@ -108,10 +108,16 @@ public sealed partial class WorkspaceViewModel
         Status = "최종 보고서 생성 중";
         try
         {
-            var detection = ReportType is null ? await client.DetectReportAsync(lecture, cancellationToken: token) : null;
+            var settings = CaptureSettings();
+            var ownCompany = Prefer(lecture.MeetingReportDraft?.ParticipantMetadata?.Own.Company, settings.DefaultCompany);
+            var detection = ReportType is null
+                ? await client.DetectReportAsync(lecture, ownCompany, token)
+                : null;
             var style = FinalReportStyle(ReportType ?? detection?.Style, DetailedSummary);
-            var report = await client.GenerateFinalAsync(lecture, style, CaptureSettings(),
-                detailedMeeting: style == ReportStyle.Meeting && DetailedSummary, cancellationToken: token);
+            var report = await client.GenerateFinalAsync(lecture, style, settings,
+                detailedMeeting: !IsSeminar(style) && DetailedSummary,
+                counterparty: lecture.FinalReport?.CounterpartyName ?? lecture.PendingCounterpartyName ?? detection?.CounterpartyName,
+                ownCompany: ownCompany, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             SetReport(ParseDrafts(AddRevision(_lecture ?? lecture, "재생성 전") with { FinalReport = report }));
             Status = "최종 보고서를 저장했습니다.";
@@ -132,11 +138,16 @@ public sealed partial class WorkspaceViewModel
     private static bool IsSeminar(ReportStyle? style) => style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
 
     private static ReportStyle FinalReportStyle(ReportStyle? style, bool detailed) =>
-        IsSeminar(style) ? (detailed ? ReportStyle.SeminarFull : ReportStyle.SeminarBrief) : ReportStyle.Meeting;
+        IsSeminar(style) ? (detailed ? ReportStyle.SeminarFull : ReportStyle.SeminarBrief) : style ?? ReportStyle.Meeting;
 
     private static SavedLecture ParseDrafts(SavedLecture lecture)
     {
         if (lecture.FinalReport is not { } report) return lecture;
+        if (lecture.PendingCounterpartyName is { } counterparty)
+        {
+            report = report with { CounterpartyName = report.CounterpartyName ?? counterparty };
+            lecture = lecture with { FinalReport = report, PendingCounterpartyName = null };
+        }
         return IsSeminar(report.Style)
             ? lecture with { SeminarReportDraft = ReportDraftParser.ParseSeminar(report.Markdown, lecture.SeminarReportDraft) }
             : lecture with { MeetingReportDraft = ReportDraftParser.ParseMeeting(report.Markdown, lecture.MeetingReportDraft) };
@@ -157,6 +168,95 @@ public sealed partial class WorkspaceViewModel
         RefreshReportLists();
         MarkDirty();
         OnPropertyChanged(nameof(Lecture));
+        RefreshDocumentInfo();
+    }
+
+    private bool IsSeminarDocument => IsSeminar(_lecture?.FinalReport?.Style);
+
+    public string DocumentDateTime
+    {
+        get
+        {
+            if (!IsSeminarDocument) return _lecture?.MeetingReportDraft?.DateTime ?? "";
+            var draft = _lecture?.SeminarReportDraft;
+            return Prefer(draft?.DateTime, string.Join(" ",
+                new[] { draft?.TrainingDate, draft?.TrainingTime }.Where(value => !string.IsNullOrWhiteSpace(value))));
+        }
+        set => EditDocumentInfo(meeting => meeting with { DateTime = value },
+            seminar => seminar with { DateTime = value, TrainingDate = "", TrainingTime = "" });
+    }
+
+    public string DocumentLocation
+    {
+        get => (IsSeminarDocument ? _lecture?.SeminarReportDraft?.Location : _lecture?.MeetingReportDraft?.Location) ?? "";
+        set => EditDocumentInfo(meeting => meeting with { Location = value },
+            seminar => seminar with { Location = value });
+    }
+
+    public string DocumentAttendees
+    {
+        get => IsSeminarDocument ? _lecture?.SeminarReportDraft?.Attendees ?? "" :
+            ReportMarkdownRenderer.MeetingAttendees(_lecture?.MeetingReportDraft);
+        set => EditDocumentInfo(meeting => meeting with
+        {
+            Attendees = value,
+            ParticipantMetadata = meeting.ParticipantMetadata is { } participants
+                ? participants with { IsExplicit = false } : null
+        }, seminar => seminar with { Attendees = value });
+    }
+
+    public string DocumentAuthor
+    {
+        get => Prefer(IsSeminarDocument ? _lecture?.SeminarReportDraft?.Author : _lecture?.MeetingReportDraft?.Author,
+            _settings.Core.DefaultAuthor);
+        set => EditDocumentInfo(meeting => meeting with { Author = value },
+            seminar => seminar with { Author = value });
+    }
+
+    public string DocumentReviewer
+    {
+        get => Prefer(IsSeminarDocument ? _lecture?.SeminarReportDraft?.Reviewer : _lecture?.MeetingReportDraft?.Reviewer,
+            _settings.Core.DefaultReviewer);
+        set => EditDocumentInfo(meeting => meeting with { Reviewer = value },
+            seminar => seminar with { Reviewer = value });
+    }
+
+    public string DocumentCounterparty
+    {
+        get => _lecture?.FinalReport?.CounterpartyName ?? _lecture?.PendingCounterpartyName ?? "";
+        set
+        {
+            if (_lecture is not { } lecture) return;
+            _lecture = lecture.FinalReport is { } report
+                ? lecture with { FinalReport = report with { CounterpartyName = value } }
+                : lecture with { PendingCounterpartyName = value };
+            MarkDirty();
+        }
+    }
+
+    private static string Prefer(string? value, string? fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback ?? "" : value;
+
+    private void EditDocumentInfo(Func<MeetingReportDraft, MeetingReportDraft> meeting,
+        Func<SeminarReportDraft, SeminarReportDraft> seminar)
+    {
+        if (_lecture is not { } lecture) return;
+        _lecture = lecture with
+        {
+            MeetingReportDraft = meeting(lecture.MeetingReportDraft ?? new()),
+            SeminarReportDraft = seminar(lecture.SeminarReportDraft ?? new())
+        };
+        MarkDirty();
+    }
+
+    private void RefreshDocumentInfo()
+    {
+        OnPropertyChanged(nameof(DocumentDateTime));
+        OnPropertyChanged(nameof(DocumentLocation));
+        OnPropertyChanged(nameof(DocumentAttendees));
+        OnPropertyChanged(nameof(DocumentCounterparty));
+        OnPropertyChanged(nameof(DocumentAuthor));
+        OnPropertyChanged(nameof(DocumentReviewer));
     }
 
     public async Task ResetReportEditsAsync()
@@ -187,8 +287,15 @@ public sealed partial class WorkspaceViewModel
             _ => _settings.MeetingTemplate
         };
         await SaveAsync();
-        await Task.Run(() => DocumentExporter.ExportAsync(path, report, format, lecture.MeetingReportDraft,
-            lecture.SeminarReportDraft, template, token), token);
+        var settings = CaptureSettings();
+        await Task.Run(() =>
+        {
+            var map = format == LectureNotes.Core.Export.DocumentFormat.Docx && template is not null
+                ? new DocxTemplateMapStore().Find(DocxTemplateMap.ComputeHash(template))
+                : null;
+            return DocumentExporter.ExportAsync(path, report, format, lecture.MeetingReportDraft,
+                lecture.SeminarReportDraft, template, token, map, settings);
+        }, token);
         Status = $"내보내기 완료 · {Path.GetFileName(path)}";
         return report.Markdown;
     }

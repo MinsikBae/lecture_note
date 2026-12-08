@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using LectureNotes.App.Services;
 using LectureNotes.App.ViewModels;
 using LectureNotes.Core;
+using LectureNotes.Core.Export;
 using LectureNotes.Core.Services;
 using Microsoft.Win32;
 
@@ -15,6 +17,7 @@ public partial class SettingsWindow : Window
     private readonly WorkspaceViewModel _workspace;
     private readonly DpapiCredentialStore _credentials = new();
     private CancellationTokenSource? _connectionTest;
+    private readonly HashSet<CancellationTokenSource> _templateAnalyses = [];
     private string Key => VisibleSecret.Visibility == Visibility.Visible ? VisibleSecret.Text : Secret.Password;
 
     public SettingsWindow(WorkspaceViewModel workspace)
@@ -26,6 +29,9 @@ public partial class SettingsWindow : Window
         SilenceThreshold.Text = core.SilenceThreshold.ToString(CultureInfo.CurrentCulture);
         AutoPause.IsChecked = core.AutoPauseEnabled;
         StorageFolder.Text = core.StorageFolder ?? "";
+        DefaultCompany.Text = core.DefaultCompany;
+        DefaultAuthor.Text = core.DefaultAuthor;
+        DefaultReviewer.Text = core.DefaultReviewer;
         MeetingTemplate.Text = settings.MeetingTemplate ?? "";
         PartneringTemplate.Text = settings.PartneringTemplate ?? "";
         SeminarTemplate.Text = settings.SeminarTemplate ?? "";
@@ -111,11 +117,64 @@ public partial class SettingsWindow : Window
         if (dialog.ShowDialog(this) == true) StorageFolder.Text = dialog.FolderName;
     }
 
-    private void PickTemplate(object sender, RoutedEventArgs e)
+    private async void PickTemplate(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "Word 문서|*.docx" };
-        if (dialog.ShowDialog(this) == true && FindName((string)((Button)sender).Tag) is TextBox box)
-            box.Text = dialog.FileName;
+        if (dialog.ShowDialog(this) != true || FindName((string)((Button)sender).Tag) is not TextBox box)
+            return;
+        box.Text = dialog.FileName;
+        await AnalyzeTemplateAsync(box);
+    }
+
+    private async void AnalyzeTemplate(object sender, RoutedEventArgs e)
+    {
+        if (FindName((string)((Button)sender).Tag) is TextBox box)
+            await AnalyzeTemplateAsync(box);
+    }
+
+    private async Task AnalyzeTemplateAsync(TextBox box)
+    {
+        var key = Key;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            TemplateFeedback.Text = "API 키가 없어 내보낼 때 템플릿의 항목 이름으로 입력 위치를 찾습니다.";
+            return;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        _templateAnalyses.Add(cancellation);
+        SaveSettingsButton.IsEnabled = false;
+        try
+        {
+            var path = TemplatePath(box) ?? throw new ArgumentException("먼저 .docx 템플릿을 선택하세요.");
+            TemplateFeedback.Text = "템플릿 분석 중…";
+            var (hash, cells) = await Task.Run(() => DocxTemplateMap.Extract(path), cancellation.Token);
+            using var http = OpenAIClient.CreateHttpClient();
+            var client = new OpenAIClient(http, key);
+            var store = new DocxTemplateMapStore();
+            var mapping = await store.GetOrAnalyzeAsync(hash, async token =>
+            {
+                if (cells.Count == 0) return new Dictionary<string, CellTarget>();
+                var targets = cells.Where(cell => cell.IsEmpty || cell.IsPlaceholder)
+                    .Select(cell => new CellTarget(cell.TableIndex, cell.RowIndex, cell.ColIndex)).ToHashSet();
+                var matches = await client.AnalyzeDocxTemplateAsync(
+                    JsonSerializer.Serialize(cells, new JsonSerializerOptions(JsonSerializerDefaults.Web)), token);
+                return matches.Where(match => targets.Remove(match.Value)).ToDictionary(match => match.Key, match => match.Value);
+            }, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            TemplateFeedback.Text = $"템플릿 분석 완료 ({mapping.Cells.Count}개 항목 매핑됨)";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!cancellation.IsCancellationRequested)
+                TemplateFeedback.Text = "템플릿 분석에 실패했습니다. 내보낼 때 항목 이름으로 입력 위치를 찾습니다.";
+        }
+        finally
+        {
+            _templateAnalyses.Remove(cancellation);
+            SaveSettingsButton.IsEnabled = _templateAnalyses.Count == 0;
+        }
     }
 
     private void SaveSettings(object sender, RoutedEventArgs e)
@@ -129,6 +188,9 @@ public partial class SettingsWindow : Window
             var core = current.Core with
             {
                 StorageFolder = storage,
+                DefaultCompany = DefaultCompany.Text.Trim(),
+                DefaultAuthor = DefaultAuthor.Text.Trim(),
+                DefaultReviewer = DefaultReviewer.Text.Trim(),
                 AutoPauseMinutes = AppSettings.DefaultAutoPauseMinutes,
                 SilenceThreshold = ReadThreshold(),
                 AutoPauseEnabled = AutoPause.IsChecked == true
@@ -161,6 +223,7 @@ public partial class SettingsWindow : Window
         base.OnClosing(e);
         if (e.Cancel) return;
         _connectionTest?.Cancel();
+        foreach (var analysis in _templateAnalyses) analysis.Cancel();
         Secret.Clear();
         VisibleSecret.Clear();
     }

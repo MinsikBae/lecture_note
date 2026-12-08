@@ -148,7 +148,8 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
         return new FinalReport
         {
             Markdown = ApplyAliases(markdown), GeneratedBy = settings.FinalReportModel, Style = style,
-            CounterpartyName = style == ReportStyle.Partnering ? counterparty?.Trim() : null
+            CounterpartyName = counterparty?.Trim(),
+            IsDetailedSummary = style == ReportStyle.SeminarFull || detailedMeeting
         };
     }
 

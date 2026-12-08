@@ -67,15 +67,15 @@ public sealed partial class WorkspaceViewModel
                 {
                     RequireSource();
                     changed = await client.GenerateFinalAsync(previous, change.Style, CaptureSettings(),
-                        detailedMeeting: change.Style == ReportStyle.Meeting,
-                        counterparty: previous.FinalReport?.CounterpartyName, cancellationToken: token);
+                        detailedMeeting: !IsSeminar(change.Style) && DetailedSummary,
+                        ownCompany: Prefer(previous.MeetingReportDraft?.ParticipantMetadata?.Own.Company, _settings.Core.DefaultCompany),
+                        counterparty: previous.FinalReport?.CounterpartyName ?? previous.PendingCounterpartyName, cancellationToken: token);
                 }
                 else
                 {
                     changed = changed with
                     {
-                        Style = change.Style, BodyTemplateId = null, BaseMarkdown = null, BodyVariants = null,
-                        CounterpartyName = change.Style == ReportStyle.Partnering ? changed.CounterpartyName : null
+                        Style = change.Style, BodyTemplateId = null, BaseMarkdown = null, BodyVariants = null
                     };
                 }
                 SetReport(SyncAssistantDrafts(previous with { FinalReport = changed }));

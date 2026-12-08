@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using LectureNotes.Core.Export;
 using LectureNotes.Core.Services;
 
 namespace LectureNotes.Core.Tests;
@@ -112,6 +113,57 @@ public sealed class OpenAIClientTests
         var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
 
         await Assert.ThrowsAsync<InvalidDataException>(() => client.AskAssistantAsync(new SavedLecture(), "요청"));
+    }
+
+    [Fact]
+    public async Task AssistantPolicyAUsesTheExactSessionOnlyReplyAndSuppressesActions()
+    {
+        const string refusal = "현재 열려 있는 세션의 요약·수정·양식 변경·용어 치환을 도와드릴 수 있습니다. 회의록에 관련된 질문을 해주시면 도와드리겠습니다.";
+        var reply = JsonSerializer.Serialize(new
+        {
+            markdown = refusal,
+            actions = new[] { new { type = "update_title", title = "날씨" } }
+        });
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var instructions = body.RootElement.GetProperty("instructions").GetString()!;
+            Assert.Contains(refusal, instructions);
+            Assert.Contains("actions: []", instructions);
+            Assert.Contains("날씨, 일반 상식, 기록과 무관한 코딩, 잡담", instructions);
+            Assert.Contains("기록에 근거한 질문에만", instructions);
+            return AssistantResponse(reply);
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var result = await client.AskAssistantAsync(new SavedLecture(), "오늘 날씨 알려줘");
+
+        Assert.Equal(refusal, result.Markdown);
+        Assert.Empty(result.Actions);
+    }
+
+    [Fact]
+    public async Task AnalyzesTemplateUsingStrictNullableCellCoordinates()
+    {
+        const string input = """[{"tableIndex":0,"rowIndex":1,"colIndex":2,"text":"","isEmpty":true}]""";
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var root = body.RootElement;
+            Assert.Equal(input, root.GetProperty("input").GetString());
+            Assert.Equal(AppSettings.ProductionModel, root.GetProperty("model").GetString());
+            Assert.Equal(AppSettings.ProductionReasoningEffort, root.GetProperty("reasoning").GetProperty("effort").GetString());
+            Assert.False(root.GetProperty("store").GetBoolean());
+            var format = root.GetProperty("text").GetProperty("format");
+            Assert.True(format.GetProperty("strict").GetBoolean());
+            Assert.Equal(13, format.GetProperty("schema").GetProperty("required").GetArrayLength());
+            return AssistantResponse("""{"title":{"tableIndex":0,"rowIndex":1,"colIndex":2},"body":null}""");
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var targets = await client.AnalyzeDocxTemplateAsync(input);
+
+        Assert.Equal(new CellTarget(0, 1, 2), Assert.Single(targets).Value);
     }
 
     private static HttpResponseMessage AssistantResponse(string text) => new(HttpStatusCode.OK)

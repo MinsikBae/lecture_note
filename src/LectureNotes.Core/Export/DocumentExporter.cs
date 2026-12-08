@@ -15,18 +15,29 @@ namespace LectureNotes.Core.Export;
 
 public enum DocumentFormat { Markdown, Html, Docx }
 
-public static class DocumentExporter
+public static partial class DocumentExporter
 {
     public static async Task ExportAsync(string destination, FinalReport report, LectureNotes.Core.Export.DocumentFormat format,
         MeetingReportDraft? meeting = null, SeminarReportDraft? seminar = null, string? templatePath = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, DocxTemplateMapping? templateMap = null,
+        AppSettings? settings = null)
     {
         var style = report.Style ?? ReportStyle.Meeting;
         var isSeminar = style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
         var markdown = !string.IsNullOrWhiteSpace(report.Markdown) ? report.Markdown : isSeminar
             ? ReportMarkdownRenderer.Render(seminar ?? new())
             : ReportMarkdownRenderer.Render(meeting ?? new());
-        var metadata = isSeminar ? SeminarFields(seminar) : MeetingFields(meeting, report.CounterpartyName);
+        settings ??= new();
+        if (isSeminar)
+            seminar ??= ReportDraftParser.ParseSeminar(markdown);
+        else
+            meeting ??= ReportDraftParser.ParseMeeting(markdown);
+        var fields = ExportFields(report, isSeminar ? null : meeting, isSeminar ? seminar : null, settings, markdown);
+        var metadata = isSeminar
+            ? SeminarFields(seminar!, fields)
+            : Fields(("주제", fields["title"]), ("일시", fields["dateTime"]), ("장소", fields["location"]),
+                ("참석자", fields["attendees"]), ("회사", fields["company"]), ("작성자", fields["author"]),
+                ("검토자", fields["reviewer"]), ("상대 회사", fields["counterparty"]));
         if (format is LectureNotes.Core.Export.DocumentFormat.Markdown or LectureNotes.Core.Export.DocumentFormat.Html)
         {
             var output = format == LectureNotes.Core.Export.DocumentFormat.Markdown ? markdown : ToHtml(markdown, metadata);
@@ -46,24 +57,34 @@ public static class DocumentExporter
         var staging = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
+            if (templatePath is not null)
+            {
+                File.Copy(templatePath, staging);
+                if (templateMap is not null && !string.Equals(templateMap.TemplateHash,
+                        DocxTemplateMap.ComputeHash(staging), StringComparison.OrdinalIgnoreCase))
+                    templateMap = null;
+            }
             using (var document = OpenDocument(staging, templatePath))
             {
                 var part = document.MainDocumentPart ?? throw new InvalidDataException("Template has no main document.");
                 var body = part.Document.Body ?? throw new InvalidDataException("Template has no document body.");
                 var renderer = new WordRenderer(part);
-                var content = new List<OpenXmlElement> { Paragraph(Label(style), size: "26", bold: true) };
-                if (metadata.Count > 0)
-                    content.Add(CreateTable(metadata.Select(x => new[] { x.Label, x.Value }), header: false, labelColumn: true));
-                content.AddRange(renderer.Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), depth: 0));
-                var placeholder = body.Elements<W.SdtBlock>().FirstOrDefault(block =>
-                    block.SdtProperties?.GetFirstChild<W.Tag>()?.Val?.Value == "LectureNotes.ReportBody");
-                var anchor = (OpenXmlElement?)placeholder ?? body.Elements<W.SectionProperties>().LastOrDefault();
-                foreach (var element in content)
-                    if (anchor is null)
-                        body.AppendChild(element);
-                    else
-                        body.InsertBefore(element, anchor);
-                placeholder?.Remove();
+                var reportBlocks = renderer.Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), depth: 0).ToArray();
+                var filledFields = new HashSet<string>(StringComparer.Ordinal);
+                IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] : FillTemplate(part, fields, templateMap, filledFields);
+                var content = new List<OpenXmlElement>();
+                if (templatePath is null)
+                    content.Add(Paragraph(Label(style), size: "26", bold: true));
+                var remainingMetadata = metadata.Where(item =>
+                    !filledFields.Contains(Labels.GetValueOrDefault(item.Label) ?? "")).ToArray();
+                if (remainingMetadata.Length > 0)
+                    content.Add(CreateTable(remainingMetadata.Select(x => new[] { x.Label, x.Value }), header: false, labelColumn: true));
+                content.AddRange(reportBlocks);
+                if (bodyTargets.Count == 0)
+                    InsertReportBody(body, content);
+                else
+                    foreach (var target in bodyTargets)
+                        FillReportBody(target, content);
                 part.Document.Save();
 
                 var error = new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document).FirstOrDefault();
@@ -102,10 +123,7 @@ public static class DocumentExporter
     private static WordprocessingDocument OpenDocument(string staging, string? template)
     {
         if (template is not null)
-        {
-            File.Copy(template, staging);
             return WordprocessingDocument.Open(staging, true);
-        }
 
         var document = WordprocessingDocument.Create(staging, WordprocessingDocumentType.Document);
         var part = document.AddMainDocumentPart();
@@ -122,22 +140,40 @@ public static class DocumentExporter
         _ => "교육 결과보고서"
     };
 
-    private static List<(string Label, string Value)> MeetingFields(MeetingReportDraft? draft, string? counterparty)
+    private static Dictionary<string, string> ExportFields(FinalReport report, MeetingReportDraft? meeting,
+        SeminarReportDraft? seminar, AppSettings settings, string markdown)
     {
-        var attendees = draft?.Attendees ?? "";
-        if (draft?.ParticipantMetadata is { IsExplicit: true } participants)
-            attendees = string.Join("\n", participants.Counterparties.Prepend(participants.Own)
-                .Where(x => !string.IsNullOrWhiteSpace(x.Attendees) || !string.IsNullOrWhiteSpace(x.Company))
-                .Select(x => string.Join(" · ", new[] { x.Company, x.Attendees }.Where(y => !string.IsNullOrWhiteSpace(y)))));
-        return Fields(("주제", draft?.Topic), ("일시", draft?.DateTime), ("장소", draft?.Location),
-            ("참석자", attendees), ("검토", draft?.Reviewer), ("외부 회사", counterparty));
+        var participants = meeting?.ParticipantMetadata;
+        var attendees = seminar?.Attendees ?? ReportMarkdownRenderer.MeetingAttendees(meeting);
+        return new(StringComparer.Ordinal)
+        {
+            ["title"] = FirstValue(seminar?.TrainingName, meeting?.Topic, ReportDraftParser.ParseMeeting(markdown).Topic),
+            ["dateTime"] = FirstValue(seminar?.DateTime, seminar is null ? meeting?.DateTime :
+                string.Join(" ", new[] { seminar.TrainingDate, seminar.TrainingTime }.Where(x => !string.IsNullOrWhiteSpace(x)))),
+            ["location"] = FirstValue(seminar?.Location, meeting?.Location),
+            ["attendees"] = attendees,
+            ["company"] = FirstValue(participants?.Own.Company, settings.DefaultCompany),
+            ["author"] = FirstValue(seminar?.Author, meeting?.Author, settings.DefaultAuthor),
+            ["reviewer"] = FirstValue(seminar?.Reviewer, meeting?.Reviewer, settings.DefaultReviewer),
+            ["counterparty"] = FirstValue(report.CounterpartyName),
+            ["summary"] = FirstValue(seminar?.Summary, seminar?.Overview, meeting?.Summary),
+            ["discussion"] = FirstValue(seminar?.Sessions, meeting?.Discussion),
+            ["qa"] = FirstValue(seminar?.Qa, meeting?.Qa),
+            ["followUps"] = string.Join("\n", (meeting?.FollowUps ?? []).Select(item => string.Join(" · ",
+                new[] { item.Task, item.Owner, item.DueDate }.Where(x => !string.IsNullOrWhiteSpace(x)))))
+        };
     }
 
-    private static List<(string Label, string Value)> SeminarFields(SeminarReportDraft? draft) =>
-        Fields(("교육명", draft?.TrainingName), ("구분", draft is null ? null : draft.Category == "internal" ? "사내" : "사외"),
-            ("교육일", draft?.TrainingDate), ("교육 시간", draft?.TrainingTime), ("장소", draft?.Location),
-            ("강사", draft?.Instructors), ("교육 인원", draft?.TargetCount), ("참석자", draft?.Attendees),
-            ("교재", draft?.Materials), ("작성", draft?.Author), ("검토", draft?.Reviewer), ("승인", draft?.Approver));
+    private static string FirstValue(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "";
+
+    private static List<(string Label, string Value)> SeminarFields(SeminarReportDraft draft, Dictionary<string, string> fields) =>
+        Fields(("교육명", fields["title"]), ("구분", draft.Category == "internal" ? "사내" : "사외"),
+            ("일시", draft.DateTime), ("교육일", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingDate : null),
+            ("교육 시간", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingTime : null),
+            ("장소", fields["location"]), ("강사", draft.Instructors),
+            ("교육 인원", draft.TargetCount), ("참석자", fields["attendees"]), ("교재", draft.Materials),
+            ("회사", fields["company"]), ("상대 회사", fields["counterparty"]), ("작성자", fields["author"]),
+            ("검토자", fields["reviewer"]), ("승인", draft.Approver));
 
     private static List<(string Label, string Value)> Fields(params (string Label, string? Value)[] values) =>
         values.Where(x => !string.IsNullOrWhiteSpace(x.Value)).Select(x => (x.Label, x.Value!)).ToList();
@@ -273,8 +309,17 @@ public static class DocumentExporter
                 new W.LevelText { Val = list.IsOrdered ? "%1." : "•" },
                 new W.PreviousParagraphProperties(new W.Indentation { Left = ((depth + 1) * 420).ToString(), Hanging = "260" }))
             { LevelIndex = 0 }) { AbstractNumberId = abstractId };
-            numbering.InsertBefore(definition, numbering.Elements<W.NumberingInstance>().FirstOrDefault());
-            numbering.Append(new W.NumberingInstance(new W.AbstractNumId { Val = abstractId }) { NumberID = numberId });
+            var cleanup = numbering.ChildElements.FirstOrDefault(element => element.LocalName == "numIdMacAtCleanup");
+            var firstInstance = (OpenXmlElement?)numbering.Elements<W.NumberingInstance>().FirstOrDefault() ?? cleanup;
+            if (firstInstance is null)
+                numbering.AppendChild(definition);
+            else
+                numbering.InsertBefore(definition, firstInstance);
+            var instance = new W.NumberingInstance(new W.AbstractNumId { Val = abstractId }) { NumberID = numberId };
+            if (cleanup is null)
+                numbering.AppendChild(instance);
+            else
+                numbering.InsertBefore(instance, cleanup);
 
             foreach (var item in list.OfType<ListItemBlock>())
             {

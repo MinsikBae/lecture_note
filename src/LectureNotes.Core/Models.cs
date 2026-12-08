@@ -13,6 +13,9 @@ public sealed record AppSettings
     public const string ProductionModel = "gpt-6-luna";
     public const string ProductionReasoningEffort = "low";
 
+    public string DefaultCompany { get; init; } = "";
+    public string DefaultAuthor { get; init; } = "";
+    public string DefaultReviewer { get; init; } = "";
     public string? StorageFolder { get; init; }
     public SupportedLanguage SourceLanguage { get; init; }
     public CaptureSourceMode CaptureSource { get; init; }
@@ -53,6 +56,7 @@ public sealed record SavedLecture
     public string FinalTranscript { get; init; } = "";
     public IReadOnlyList<IntermediateReport> IntermediateReports { get; init; } = [];
     public FinalReport? FinalReport { get; init; }
+    public string? PendingCounterpartyName { get; init; }
     public MeetingReportDraft? MeetingReportDraft { get; init; }
     public SeminarReportDraft? SeminarReportDraft { get; init; }
     public UsageLedger? Usage { get; init; }
@@ -69,6 +73,7 @@ public sealed record FinalReport
     public string GeneratedBy { get; init; } = "";
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public ReportStyle? Style { get; init; }
+    public bool? IsDetailedSummary { get; init; }
     public string? CounterpartyName { get; init; }
     [JsonPropertyName("bodyTemplateID")]
     public string? BodyTemplateId { get; init; }
@@ -89,6 +94,7 @@ public sealed record IntermediateReport
 
 public sealed record MeetingReportDraft
 {
+    public string Author { get; init; } = "";
     public string Topic { get; init; } = "";
     public string DateTime { get; init; } = "";
     public string Attendees { get; init; } = "";
@@ -117,6 +123,7 @@ public sealed record SeminarReportDraft
     public string Author { get; init; } = "";
     public string Reviewer { get; init; } = "";
     public string Approver { get; init; } = "";
+    public string DateTime { get; init; } = "";
     public string TrainingDate { get; init; } = "";
     public string TrainingTime { get; init; } = "";
     public string TargetCount { get; init; } = "";
