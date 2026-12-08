@@ -162,8 +162,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var format = Enum.Parse<DocumentFormat>((string)((Button)sender).Tag);
-        var extension = format switch { DocumentFormat.Docx => "docx", DocumentFormat.Html => "html", _ => "md" };
+        var format = Enum.Parse<LectureNotes.Core.Export.DocumentFormat>((string)((Button)sender).Tag);
+        var extension = format switch { LectureNotes.Core.Export.DocumentFormat.Docx => "docx", LectureNotes.Core.Export.DocumentFormat.Html => "html", _ => "md" };
         var dialog = new SaveFileDialog
         {
             FileName = LectureNotes.Core.Services.LectureArchiveStore.SanitizeTitle(_workspace.Title),

@@ -143,7 +143,7 @@ public sealed partial class WorkspaceViewModel
         MarkDirty();
     }
 
-    public Task ExportAsync(string path, DocumentFormat format) => RunAsync(async token =>
+    public Task ExportAsync(string path, LectureNotes.Core.Export.DocumentFormat format) => RunAsync(async token =>
     {
         var lecture = Snapshot();
         var report = lecture.FinalReport ?? throw new InvalidOperationException("먼저 보고서를 작성하세요.");
