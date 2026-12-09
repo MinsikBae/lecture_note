@@ -54,15 +54,16 @@ jobs:
             throw 'Publish output is not a standalone executable.'
           }
           New-Item -ItemType Directory artifacts | Out-Null
-          $name = "LectureNotes-$env:RID"
+          $isVersionTag = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*'
+          $name = if ($isVersionTag) { "LectureNotes-$env:GITHUB_REF_NAME-$env:RID" } else { "LectureNotes-$env:RID" }
           Copy-Item publish/LectureNotes.exe "artifacts/$name.exe"
           Compress-Archive -LiteralPath "artifacts/$name.exe" -DestinationPath "artifacts/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: LectureNotes-${{ matrix.rid }}
           path: |
-            artifacts/LectureNotes-${{ matrix.rid }}.exe
-            artifacts/LectureNotes-${{ matrix.rid }}.zip
+            artifacts/LectureNotes-*.exe
+            artifacts/LectureNotes-*.zip
           if-no-files-found: error
 
   release:
@@ -88,10 +89,11 @@ jobs:
         run: |
           $isVersionTag = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*'
           $tag = if ($isVersionTag) { $env:GITHUB_REF_NAME } else { "v-preview-$env:GITHUB_RUN_ID" }
+          $prefix = if ($isVersionTag) { "LectureNotes-$tag" } else { "LectureNotes" }
           $files = @(
             foreach ($rid in 'win-x64', 'win-arm64') {
               foreach ($extension in 'exe', 'zip') {
-                (Get-Item "artifacts/LectureNotes-$rid.$extension" -ErrorAction Stop).FullName
+                (Get-Item "artifacts/$prefix-$rid.$extension" -ErrorAction Stop).FullName
               }
             }
           )

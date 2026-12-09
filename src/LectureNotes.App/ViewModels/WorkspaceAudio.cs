@@ -24,6 +24,7 @@ public sealed partial class WorkspaceViewModel
     private string? _recordingFile;
     private bool _stopping;
     private bool _captureFinalized;
+    private bool _offlineRecording;
     private bool _liveTranscriptionFailed;
     private DateTime _nextSnapshot;
     private bool _updatingPlayback;
@@ -31,9 +32,12 @@ public sealed partial class WorkspaceViewModel
     public const string RecordingDeleteMessage = "녹음 중인 기록은 먼저 정지한 뒤 삭제할 수 있습니다.";
     public bool IsRecordingSession(SessionRow row) => row.Lecture.Id == _recordingLectureId;
     private bool IsViewingRecording => _recordingLectureId is { } id && _lecture?.Id == id;
+    private bool IsOfflineRecording => _offlineRecording || _liveTranscriptionFailed;
+    private string ActiveCaptureLabel => IsOfflineRecording ? "오프라인 녹음 중" : "녹음 중";
     public bool IsViewingOtherRecordWhileRecording => IsRecording && !IsViewingRecording;
     public string RecordingTitle => _recordingLecture?.Title ?? "";
-    public string RecordingLabel => _stopping ? "저장 중" : _captureFinalized ? "저장 대기" : IsPaused ? "일시정지됨" : "● 녹음 중";
+    public string RecordingLabel => _stopping ? "저장 중" : _captureFinalized ? "저장 대기" : IsPaused ? "일시정지됨"
+        : IsOfflineRecording ? "● 오프라인 녹음 중" : "● 녹음 중";
     public string PauseLabel => IsPaused ? "재개" : "일시정지";
     public bool CanPauseCapture => IsRecording && !_stopping && !_captureFinalized;
     public bool CanStopCapture => IsRecording && !_stopping;
@@ -58,6 +62,7 @@ public sealed partial class WorkspaceViewModel
         var source = SourceLanguage;
         var target = TargetLanguage;
         var key = _credentials.Load();
+        var offline = !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
         var mode = settings.LiveMode;
         var file = TemporaryAudio();
         var channel = Channel.CreateBounded<AudioChunk>(new BoundedChannelOptions(
@@ -84,7 +89,7 @@ public sealed partial class WorkspaceViewModel
             hasSpeech = false;
         }
 
-        if (!string.IsNullOrWhiteSpace(key))
+        if (!offline && !string.IsNullOrWhiteSpace(key))
             capture.PcmAvailable += (pcm, silent) =>
             {
                 pending.Write(pcm);
@@ -113,6 +118,7 @@ public sealed partial class WorkspaceViewModel
         var allowTranslatedAudio = CaptureSource == CaptureSourceMode.Microphone;
         _recordingLecture = lecture;
         _recordingLectureId = lecture.Id;
+        _offlineRecording = offline;
         _liveTranscriptionFailed = false;
         UpdateList(lecture, recording: true);
         Elapsed = "00:00:00";
@@ -120,13 +126,14 @@ public sealed partial class WorkspaceViewModel
         IsRecording = true;
         NotifyCaptureControls();
         IsPaused = false;
-        CaptureStatus = "녹음 중";
-        Status = string.IsNullOrWhiteSpace(key) ? "로컬 녹음 중 · API 키 설정 후 전체 재전사를 실행할 수 있습니다."
+        CaptureStatus = ActiveCaptureLabel;
+        Status = offline ? "오프라인 상태입니다. 로컬 녹음만 진행하며, 연결 후 전체 재전사를 실행할 수 있습니다."
+            : string.IsNullOrWhiteSpace(key) ? "로컬 녹음 중 · API 키 설정 후 전체 재전사를 실행할 수 있습니다."
             : !allowTranslatedAudio && mode == LiveTranscriptionMode.Realtime
                 ? "실시간 연결 중 · 시스템 오디오 녹음에서는 번역 소리 재생을 끕니다."
                 : mode == LiveTranscriptionMode.Realtime ? "실시간 연결 중" : "전사 대기 중";
         _nextSnapshot = DateTime.UtcNow.AddSeconds(Math.Max(30, settings.IntermediateIntervalSeconds));
-        _liveTask = string.IsNullOrWhiteSpace(key) ? Task.CompletedTask
+        _liveTask = offline || string.IsNullOrWhiteSpace(key) ? Task.CompletedTask
             : ProcessLiveAsync(channel.Reader, key, mode, source, target, allowTranslatedAudio, _liveCancellation.Token);
     });
 
@@ -144,7 +151,7 @@ public sealed partial class WorkspaceViewModel
         {
             capture.Resume();
             IsPaused = false;
-            CaptureStatus = "녹음 중";
+            CaptureStatus = ActiveCaptureLabel;
         }
         catch (Exception error) { SetError("녹음을 재개할 수 없습니다", error); }
     }
@@ -182,7 +189,7 @@ public sealed partial class WorkspaceViewModel
         _capture?.ResetSilenceTimer();
         SilenceWarningVisible = false;
         SilenceWarningText = "";
-        CaptureStatus = "녹음 중";
+        CaptureStatus = ActiveCaptureLabel;
         if (!IsBusy) Status = "녹음을 계속 진행합니다.";
     }
 
@@ -252,6 +259,7 @@ public sealed partial class WorkspaceViewModel
             if (saved.AudioPath != file) RemoveTemporaryAudio(file);
 
             var viewingRecording = IsViewingRecording;
+            var wasOfflineRecording = IsOfflineRecording;
             _recordingLecture = null;
             _recordingLectureId = null;
             _recordingPreview = "";
@@ -264,14 +272,15 @@ public sealed partial class WorkspaceViewModel
             _playback.StopTranslated();
             IsRecording = IsPaused = false;
             _captureFinalized = false;
+            _offlineRecording = false;
             SilenceWarningVisible = false;
             SilenceWarningText = "";
             CaptureStatus = "대기";
             UpdateList(saved);
             if (viewingRecording) SetLecture(saved);
             if (!IsBusy)
-                Status = deviceFailed ? "오디오 장치가 중지되었습니다. 중지 전까지의 녹음을 저장했습니다."
-                    : _liveTranscriptionFailed ? "녹음을 저장했습니다. 남은 전사는 전체 재전사에서 실행할 수 있습니다."
+                Status = wasOfflineRecording ? "녹음을 저장했습니다. 인터넷 연결 후 전체 재전사를 실행할 수 있습니다."
+                    : deviceFailed ? "오디오 장치가 중지되었습니다. 중지 전까지의 녹음을 저장했습니다."
                     : "녹음을 저장했습니다.";
         }
         finally
@@ -327,8 +336,11 @@ public sealed partial class WorkspaceViewModel
         catch (Exception)
         {
             _liveTranscriptionFailed = true;
+            if (!IsPaused && !_stopping && !_captureFinalized)
+                CaptureStatus = ActiveCaptureLabel;
+            NotifyCaptureControls();
             if (!IsBusy && IsViewingRecording)
-                Status = "실시간 전사 연결이 중단되었습니다. 녹음 저장 후 전체 재전사를 실행할 수 있습니다.";
+                Status = "오프라인 또는 실시간 전사 연결이 중단되었습니다. 로컬 녹음은 계속되며, 저장 후 전체 재전사를 실행할 수 있습니다.";
         }
     }
 
@@ -621,7 +633,7 @@ public sealed partial class WorkspaceViewModel
                 SilenceWarningVisible = false;
                 SilenceWarningText = "";
             }
-            CaptureStatus = silence.TotalSeconds >= 2 ? "무음 감지" : "녹음 중";
+            CaptureStatus = silence.TotalSeconds >= 2 ? "무음 감지" : ActiveCaptureLabel;
         }
         if (AutoReports && _recordingReportTask.IsCompleted && DateTime.UtcNow >= _nextSnapshot)
         {
