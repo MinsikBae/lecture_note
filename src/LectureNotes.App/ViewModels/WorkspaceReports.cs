@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using CommunityToolkit.Mvvm.Input;
 using LectureNotes.Core;
 using LectureNotes.Core.Export;
@@ -9,6 +10,9 @@ namespace LectureNotes.App.ViewModels;
 
 public sealed partial class WorkspaceViewModel
 {
+    public bool HasFinalReport => _lecture?.FinalReport is not null;
+    public string GenerateReportLabel => HasFinalReport ? "보고서 다시 생성" : "보고서 생성";
+
     public bool CanGenerateIntermediate => IsViewingRecording
         ? !_stopping && !_captureFinalized && _recordingReportCancellation is null
         : CanUseSavedRecord;
@@ -168,6 +172,7 @@ public sealed partial class WorkspaceViewModel
         RefreshReportLists();
         MarkDirty();
         OnPropertyChanged(nameof(Lecture));
+        RefreshReportGeneration();
         RefreshDocumentInfo();
     }
 
@@ -177,13 +182,57 @@ public sealed partial class WorkspaceViewModel
     {
         get
         {
-            if (!IsSeminarDocument) return _lecture?.MeetingReportDraft?.DateTime ?? "";
-            var draft = _lecture?.SeminarReportDraft;
-            return Prefer(draft?.DateTime, string.Join(" ",
-                new[] { draft?.TrainingDate, draft?.TrainingTime }.Where(value => !string.IsNullOrWhiteSpace(value))));
+            var value = IsSeminarDocument ? _lecture?.SeminarReportDraft?.DateTime : _lecture?.MeetingReportDraft?.DateTime;
+            return Prefer(value, DefaultDateTimeText(_lecture));
         }
-        set => EditDocumentInfo(meeting => meeting with { DateTime = value },
-            seminar => seminar with { DateTime = value, TrainingDate = "", TrainingTime = "" });
+        set
+        {
+            var previous = ParseDocumentDateTime(DocumentDateTime);
+            EditDocumentInfo(meeting => meeting with { DateTime = value },
+                seminar => seminar with { DateTime = value, TrainingDate = "", TrainingTime = "" });
+            var current = ParseDocumentDateTime(DocumentDateTime);
+            OnPropertyChanged(nameof(DocumentDateTime));
+            if (previous.Date != current.Date) OnPropertyChanged(nameof(DocumentDate));
+            if (previous.Time != current.Time) OnPropertyChanged(nameof(DocumentTime));
+        }
+    }
+
+    public DateTime? DocumentDate
+    {
+        get => ParseDocumentDateTime(DocumentDateTime).Date;
+        set => DocumentDateTime = CombineDocumentDateTime(value, DocumentTime);
+    }
+
+    public string DocumentTime
+    {
+        get => ParseDocumentDateTime(DocumentDateTime).Time;
+        set => DocumentDateTime = CombineDocumentDateTime(DocumentDate, value);
+    }
+
+    private static string DefaultDateTimeText(SavedLecture? lecture)
+    {
+        if (lecture is null) return "";
+        var start = lecture.CreatedAt.LocalDateTime;
+        return lecture.AudioPath is not null && lecture.DurationSeconds >= 60
+            ? FormattableString.Invariant($"{start:yyyy.MM.dd HH:mm}~{start.AddSeconds(lecture.DurationSeconds):HH:mm}")
+            : FormattableString.Invariant($"{start:yyyy.MM.dd HH:mm}");
+    }
+
+    private static (DateTime? Date, string Time) ParseDocumentDateTime(string value)
+    {
+        var parts = value.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 && DateTime.TryParseExact(parts[0], ["yyyy.MM.dd", "yyyy-MM-dd"],
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? (date, parts.Length == 2 ? parts[1].Trim() : "")
+            : (null, value);
+    }
+
+    private static string CombineDocumentDateTime(DateTime? date, string time)
+    {
+        time = time.Trim();
+        if (date is null) return time;
+        var dateText = date.Value.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture);
+        return time.Length > 0 ? $"{dateText} {time}" : dateText;
     }
 
     public string DocumentLocation
@@ -252,11 +301,19 @@ public sealed partial class WorkspaceViewModel
     private void RefreshDocumentInfo()
     {
         OnPropertyChanged(nameof(DocumentDateTime));
+        OnPropertyChanged(nameof(DocumentDate));
+        OnPropertyChanged(nameof(DocumentTime));
         OnPropertyChanged(nameof(DocumentLocation));
         OnPropertyChanged(nameof(DocumentAttendees));
         OnPropertyChanged(nameof(DocumentCounterparty));
         OnPropertyChanged(nameof(DocumentAuthor));
         OnPropertyChanged(nameof(DocumentReviewer));
+    }
+
+    private void RefreshReportGeneration()
+    {
+        OnPropertyChanged(nameof(HasFinalReport));
+        OnPropertyChanged(nameof(GenerateReportLabel));
     }
 
     public async Task ResetReportEditsAsync()
@@ -301,14 +358,54 @@ public sealed partial class WorkspaceViewModel
         var report = lecture.FinalReport ?? throw new InvalidOperationException("먼저 보고서를 작성하세요.");
         await SaveAsync();
         var settings = CaptureSettings();
-        await Task.Run(() =>
+        DocxTemplateMapping? map = null;
+        if (format == LectureNotes.Core.Export.DocumentFormat.Docx && templatePath is not null)
         {
-            var map = format == LectureNotes.Core.Export.DocumentFormat.Docx && templatePath is not null
-                ? new DocxTemplateMapStore().Find(DocxTemplateMap.ComputeHash(templatePath))
-                : null;
-            return DocumentExporter.ExportAsync(path, report, format, lecture.MeetingReportDraft,
-                lecture.SeminarReportDraft, templatePath, token, map, settings);
-        }, token);
+            var mapStore = new DocxTemplateMapStore();
+            var hash = await Task.Run(() => DocxTemplateMap.ComputeHash(templatePath), token);
+            map = mapStore.Find(hash);
+            if (map is null && _credentials.Load() is { } key && !string.IsNullOrWhiteSpace(key))
+            {
+                Status = "DOCX 템플릿 구조 자동 분석 중…";
+                try
+                {
+                    var client = new OpenAIClient(_http, key, Aliases);
+                    map = await mapStore.GetOrAnalyzeAsync(hash, async cancellationToken =>
+                    {
+                        var (extractedHash, cells) = await Task.Run(() => DocxTemplateMap.Extract(templatePath), cancellationToken);
+                        if (extractedHash != hash)
+                            throw new InvalidDataException("분석 중에 템플릿이 변경되었습니다.");
+                        return await client.AnalyzeDocxTemplateAsync(cells, cancellationToken);
+                    }, token);
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    // Export can still identify value cells by their labels.
+                }
+            }
+        }
+
+        var meeting = lecture.MeetingReportDraft;
+        var seminar = lecture.SeminarReportDraft;
+        if (format is LectureNotes.Core.Export.DocumentFormat.Docx or LectureNotes.Core.Export.DocumentFormat.Html)
+        {
+            if (IsSeminar(report.Style))
+            {
+                if (string.IsNullOrWhiteSpace(seminar?.DateTime))
+                {
+                    seminar ??= ReportDraftParser.ParseSeminar(report.Markdown);
+                    seminar = seminar with { DateTime = DefaultDateTimeText(lecture) };
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(meeting?.DateTime))
+            {
+                meeting ??= ReportDraftParser.ParseMeeting(report.Markdown);
+                meeting = meeting with { DateTime = DefaultDateTimeText(lecture) };
+            }
+        }
+
+        await Task.Run(() => DocumentExporter.ExportAsync(path, report, format, meeting,
+            seminar, templatePath, token, map, settings), token);
         Status = $"내보내기 완료 · {Path.GetFileName(path)}";
         return report.Markdown;
     }

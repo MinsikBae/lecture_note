@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Threading.Channels;
 using CommunityToolkit.Mvvm.Input;
 using LectureNotes.App.Services;
@@ -459,10 +460,17 @@ public sealed partial class WorkspaceViewModel
         var file = TemporaryAudio();
         try
         {
+            var created = File.GetCreationTime(path);
+            var createdAt = created.Year > 1970 ? new DateTimeOffset(created) : DateTimeOffset.Now;
             var duration = await Task.Run(() => AudioImportDecoder.Decode(path, file, token), token);
             SetLecture(new SavedLecture
             {
                 Title = Path.GetFileNameWithoutExtension(path), AudioPath = file, DurationSeconds = duration,
+                CreatedAt = createdAt,
+                MeetingReportDraft = new MeetingReportDraft
+                {
+                    DateTime = createdAt.LocalDateTime.ToString("yyyy.MM.dd HH:mm", CultureInfo.InvariantCulture)
+                },
                 NeedsFinalTranscription = true
             });
             MarkDirty();

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using LectureNotes.Core.Export;
@@ -138,8 +139,59 @@ public sealed class DocumentExporterTests
         Assert.Contains("진행 중", body.InnerText);
         Assert.Equal(2, body.Descendants<W.Table>().Count());
         Assert.Equal(2, body.Descendants<W.NumberingProperties>().Count());
+        if (style is ReportStyle.Meeting or ReportStyle.Partnering)
+        {
+            var rows = Assert.Single(body.Elements<W.Table>()).Elements<W.TableRow>().ToArray();
+            var actionHeaderIndex = Array.FindIndex(rows, row => row.Elements<W.TableCell>()
+                .Any(cell => cell.InnerText == "할 일 목록"));
+            Assert.True(actionHeaderIndex >= 0);
+            var blankRow = rows[actionHeaderIndex + 1];
+            Assert.Equal(4, blankRow.Elements<W.TableCell>().Count());
+            Assert.Empty(blankRow.InnerText);
+        }
         Assert.Contains(body.Descendants<W.RunFonts>(), font => font.EastAsia?.Value == "맑은 고딕");
         Assert.IsType<W.SectionProperties>(body.LastChild);
+    }
+
+    [Theory]
+    [InlineData(ReportStyle.Meeting, "회의록", "회의내용 (요약)")]
+    [InlineData(ReportStyle.Partnering, "파트너링 미팅 보고서", "파트너링 내용 (요약)")]
+    public async Task DefaultMeetingStylesUseOneBoxedTable(ReportStyle style, string banner, string summaryLabel)
+    {
+        using var temp = new TemporaryDirectory();
+        var path = temp.FilePath("report.docx");
+        await DocumentExporter.ExportAsync(path, new FinalReport
+        {
+            Style = style, Markdown = "# 검토 회의\n\n## 핵심 요약\n\n- **검토 결과**", CounterpartyName = "상대 기관"
+        }, LectureNotes.Core.Export.DocumentFormat.Docx, new MeetingReportDraft
+        {
+            Author = "작성 담당", Reviewer = "검수 담당", Attendees = "회의 참석자",
+            Discussion = "주요 논의", Qa = "질의 내용",
+            FollowUps = [new(Guid.NewGuid(), "자료 전달", "자료 담당", "다음 회의")]
+        }, settings: new AppSettings { DefaultCompany = "주관 기관" });
+
+        using var document = WordprocessingDocument.Open(path, false);
+        Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document));
+        var body = document.MainDocumentPart!.Document.Body!;
+        var table = Assert.Single(body.Elements<W.Table>());
+        Assert.Empty(body.Elements<W.Paragraph>());
+        Assert.Equal("9706", table.GetFirstChild<W.TableProperties>()!.GetFirstChild<W.TableWidth>()!.Width!.Value);
+        var rows = table.Elements<W.TableRow>().ToArray();
+        Assert.Equal(banner, rows[0].InnerText);
+        Assert.Equal(2, rows[2].Descendants<W.VerticalMerge>().Count(merge => merge.Val?.Value == W.MergedCellValues.Restart));
+        Assert.All(rows.Skip(3).Take(2), row =>
+            Assert.Equal(2, row.Descendants<W.VerticalMerge>().Count(merge => merge.Val?.Value == W.MergedCellValues.Continue)));
+        Assert.All(rows, row => Assert.Equal(4, row.Elements<W.TableCell>()
+            .Sum(cell => cell.TableCellProperties?.GetFirstChild<W.GridSpan>()?.Val?.Value ?? 1)));
+        foreach (var label in new[] { "주제", "참석자", "작성자/검수자", "날짜시간", "장소", "회사", "상대 회사",
+            summaryLabel, "할 일 목록", "상세 진행 내용" })
+            Assert.Contains(table.Descendants<W.TableCell>(), cell => cell.InnerText == label);
+        Assert.Contains(rows, row => row.Elements<W.TableCell>().Select(cell => cell.InnerText)
+            .SequenceEqual(new[] { "1", "자료 전달", "자료 담당", "다음 회의" }));
+        Assert.Contains("작성 담당 / 검수 담당", table.InnerText);
+        Assert.Contains("주요 논의", rows[^1].InnerText);
+        Assert.Contains("질의 내용", rows[^1].InnerText);
+        Assert.All(table.Descendants<W.TableCell>(), cell => Assert.IsType<W.Paragraph>(cell.LastChild));
     }
 
     [Fact]

@@ -215,7 +215,7 @@
                                           SelectedItem="{Binding SelectedReportChoice}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
                                 <ComboBox Width="118" ItemsSource="{Binding SummaryDetailChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
                                           SelectedValue="{Binding DetailedSummary}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="요약 상세도"/>
-                                <Button Content="보고서 생성" Command="{Binding GenerateReportCommand}" IsEnabled="{Binding CanUseSavedRecord}"
+                                <Button Content="{Binding GenerateReportLabel}" Click="GenerateReport" IsEnabled="{Binding CanUseSavedRecord}"
                                         Style="{StaticResource Primary}" Margin="0,0,9,0"/>
                                 <ComboBox x:Name="ReportViewMode" SelectedIndex="0" Width="140" SelectionChanged="ChangeReportView" AutomationProperties.Name="보고서 보기 모드">
                                     <ComboBoxItem Content="미리보기"/><ComboBoxItem Content="노션 템플릿"/>
@@ -235,32 +235,41 @@
                             <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,8"
                                     Visibility="{Binding IsChecked, ElementName=DocumentInfoToggle, Converter={StaticResource BoolVisibility}}"
                                     IsEnabled="{Binding CanEditReport}">
-                                <UniformGrid Columns="3">
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="일시" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentDateTime, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="일시"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="장소" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentLocation, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="장소"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="참석자" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentAttendees, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="참석자"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="상대 회사" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentCounterparty, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="상대 회사"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="작성자" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentAuthor, UpdateSourceTrigger=PropertyChanged}" LostFocus="RefreshDocumentDefault" AutomationProperties.Name="작성자"/>
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,8,5">
-                                        <TextBlock Text="검토자" Style="{StaticResource Caption}"/>
-                                        <TextBox Text="{Binding DocumentReviewer, UpdateSourceTrigger=PropertyChanged}" LostFocus="RefreshDocumentDefault" AutomationProperties.Name="검토자"/>
-                                    </StackPanel>
-                                </UniformGrid>
+                                <StackPanel>
+                                    <UniformGrid Columns="3">
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="일시" Style="{StaticResource Caption}"/>
+                                            <DockPanel>
+                                                <DatePicker DockPanel.Dock="Left" SelectedDate="{Binding DocumentDate, Mode=TwoWay}"
+                                                            Width="118" Margin="0,0,6,0" AutomationProperties.Name="문서 날짜"/>
+                                                <TextBox Text="{Binding DocumentTime, UpdateSourceTrigger=PropertyChanged}"
+                                                         ToolTip="예: 13:20 또는 13:20~14:00 (종료 시간 선택)" AutomationProperties.Name="문서 시간"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="장소" Style="{StaticResource Caption}"/>
+                                            <TextBox Text="{Binding DocumentLocation, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="장소"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="참석자" Style="{StaticResource Caption}"/>
+                                            <TextBox Text="{Binding DocumentAttendees, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="참석자"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="상대 회사" Style="{StaticResource Caption}"/>
+                                            <TextBox Text="{Binding DocumentCounterparty, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="상대 회사"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="작성자" Style="{StaticResource Caption}"/>
+                                            <TextBox Text="{Binding DocumentAuthor, UpdateSourceTrigger=PropertyChanged}" LostFocus="RefreshDocumentDefault" AutomationProperties.Name="작성자"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,8,5">
+                                            <TextBlock Text="검토자" Style="{StaticResource Caption}"/>
+                                            <TextBox Text="{Binding DocumentReviewer, UpdateSourceTrigger=PropertyChanged}" LostFocus="RefreshDocumentDefault" AutomationProperties.Name="검토자"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <TextBlock Text="※ 문서 정보 수정 후 '보고서 다시 생성'을 누르지 않아도 DOCX·HTML 저장 시 바로 반영됩니다."
+                                               Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                                </StackPanel>
                             </Border>
                             <Grid>
                                 <FlowDocumentScrollViewer x:Name="ReportPreview" VerticalScrollBarVisibility="Auto" IsToolBarVisible="False"/>

@@ -149,6 +149,17 @@ public partial class MainWindow : Window
         if (ReportPreview is not null && NotionPanel is not null) ShowReportView();
     }
 
+    private void GenerateReport(object sender, RoutedEventArgs e)
+    {
+        if (_workspace.HasFinalReport && MessageBox.Show(this,
+            "이미 생성된 보고서가 있습니다. 새로 다시 생성할까요?\n\n(문서 정보만 수정한 경우 다시 생성 없이 바로 DOCX·HTML로 저장하면 반영됩니다.)",
+            "보고서 다시 생성", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+
+        if (_workspace.GenerateReportCommand.CanExecute(null))
+            _workspace.GenerateReportCommand.Execute(null);
+    }
+
     private void ShowReportView()
     {
         var mode = ReportViewMode.SelectedIndex;

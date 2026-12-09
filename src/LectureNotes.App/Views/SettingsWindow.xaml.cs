@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using LectureNotes.App.Services;
@@ -363,18 +362,12 @@ public partial class SettingsWindow : Window
             var (hash, cells) = await Task.Run(() => DocxTemplateMap.Extract(item.StoredPath!), token);
             using var http = OpenAIClient.CreateHttpClient();
             var client = new OpenAIClient(http, key);
-            var mapping = await new DocxTemplateMapStore().GetOrAnalyzeAsync(hash, async cancellationToken =>
-            {
-                if (cells.Count == 0) return new Dictionary<string, CellTarget>();
-                var targets = cells.Where(cell => cell.IsEmpty || cell.IsPlaceholder)
-                    .Select(cell => new CellTarget(cell.TableIndex, cell.RowIndex, cell.ColIndex)).ToHashSet();
-                var matches = await client.AnalyzeDocxTemplateAsync(
-                    JsonSerializer.Serialize(cells, new JsonSerializerOptions(JsonSerializerDefaults.Web)), cancellationToken);
-                return matches.Where(match => targets.Remove(match.Value)).ToDictionary(match => match.Key, match => match.Value);
-            }, token, refresh);
+            var mapping = await new DocxTemplateMapStore().GetOrAnalyzeAsync(hash,
+                cancellationToken => client.AnalyzeDocxTemplateAsync(cells, cancellationToken), token, refresh);
 
-            return refresh ? $"'{item.Name}' 템플릿의 {mapping.Cells.Count}개 항목을 매핑했습니다." :
-                $"'{item.Name}' 템플릿을 추가하고 {mapping.Cells.Count}개 항목을 자동 매핑했습니다.";
+            var mappedCount = mapping.Cells.Count;
+            return refresh ? $"'{item.Name}' 템플릿의 값 셀 {mappedCount}개를 매핑했습니다." :
+                $"'{item.Name}' 템플릿을 추가하고 값 셀 {mappedCount}개를 자동 매핑했습니다.";
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {

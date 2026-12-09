@@ -9,10 +9,12 @@ namespace LectureNotes.Core.Export;
 
 public sealed record CellTarget(int TableIndex, int RowIndex, int ColIndex);
 
-public sealed record DocxTemplateMapping(string TemplateHash, IReadOnlyDictionary<string, CellTarget> Cells)
+public sealed record DocxTemplateMapping(string TemplateHash, IReadOnlyDictionary<string, CellTarget> Cells, int SchemaVersion = 0)
 {
+    public const int CurrentSchemaVersion = 2;
+
     internal static IReadOnlyList<string> Fields { get; } =
-        ["title", "dateTime", "location", "company", "counterparty", "author", "reviewer",
+        ["title", "dateTime", "location", "company", "counterparty", "author", "reviewer", "authorReviewer",
             "attendees", "summary", "discussion", "qa", "followUps", "body"];
 }
 
@@ -95,7 +97,9 @@ public sealed class DocxTemplateMapStore
         _legacyPath = path is null ? Path.Combine(folder, "template-maps.json") : null;
     }
 
-    public DocxTemplateMapping? Find(string hash) => Load().GetValueOrDefault(hash);
+    public DocxTemplateMapping? Find(string hash) =>
+        Load().GetValueOrDefault(hash) is { SchemaVersion: >= DocxTemplateMapping.CurrentSchemaVersion } mapping
+            ? mapping : null;
 
     public async Task<DocxTemplateMapping> GetOrAnalyzeAsync(string hash,
         Func<CancellationToken, Task<IReadOnlyDictionary<string, CellTarget>>> analyze, CancellationToken cancellationToken,
@@ -105,8 +109,11 @@ public sealed class DocxTemplateMapStore
         try
         {
             var mappings = Load();
-            if (!refresh && mappings.TryGetValue(hash, out var existing)) return existing;
-            var mapping = new DocxTemplateMapping(hash, await analyze(cancellationToken).ConfigureAwait(false));
+            if (!refresh && mappings.GetValueOrDefault(hash) is
+                { SchemaVersion: >= DocxTemplateMapping.CurrentSchemaVersion } existing)
+                return existing;
+            var mapping = new DocxTemplateMapping(hash, await analyze(cancellationToken).ConfigureAwait(false),
+                DocxTemplateMapping.CurrentSchemaVersion);
             mappings[hash] = mapping;
             await AtomicFile.WriteJsonAsync(_path, mappings, cancellationToken).ConfigureAwait(false);
             return mapping;

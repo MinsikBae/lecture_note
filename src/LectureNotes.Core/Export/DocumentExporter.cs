@@ -69,22 +69,35 @@ public static partial class DocumentExporter
                 var part = document.MainDocumentPart ?? throw new InvalidDataException("Template has no main document.");
                 var body = part.Document.Body ?? throw new InvalidDataException("Template has no document body.");
                 var renderer = new WordRenderer(part);
-                var reportBlocks = renderer.Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), depth: 0).ToArray();
-                var filledFields = new HashSet<string>(StringComparer.Ordinal);
-                IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] : FillTemplate(part, fields, templateMap, filledFields);
-                var content = new List<OpenXmlElement>();
-                if (templatePath is null)
-                    content.Add(Paragraph(Label(style), size: "26", bold: true));
-                var remainingMetadata = metadata.Where(item =>
-                    !filledFields.Contains(Labels.GetValueOrDefault(item.Label) ?? "")).ToArray();
-                if (remainingMetadata.Length > 0)
-                    content.Add(CreateTable(remainingMetadata.Select(x => new[] { x.Label, x.Value }), header: false, labelColumn: true));
-                content.AddRange(reportBlocks);
-                if (bodyTargets.Count == 0)
-                    InsertReportBody(body, content);
+                var reportBlocks = renderer.Blocks(markdown).ToArray();
+                if (templatePath is null && !isSeminar)
+                {
+                    var parsed = ReportDraftParser.ParseMeeting(markdown);
+                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsed, renderer, reportBlocks)]);
+                }
                 else
-                    foreach (var target in bodyTargets)
-                        FillReportBody(target, content);
+                {
+                    var filledFields = new HashSet<string>(StringComparer.Ordinal);
+                    IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] : FillTemplate(part, fields, templateMap, filledFields, renderer);
+                    if (bodyTargets.Count > 0)
+                    {
+                        foreach (var target in bodyTargets)
+                            FillReportBody(target, reportBlocks);
+                    }
+                    else if (!filledFields.Contains("summary") && !filledFields.Contains("discussion"))
+                    {
+                        var content = new List<OpenXmlElement>();
+                        if (templatePath is null)
+                            content.Add(Paragraph(Label(style), size: "26", bold: true));
+                        var remainingMetadata = metadata.Where(item =>
+                            !filledFields.Contains(Labels.GetValueOrDefault(item.Label) ?? "") &&
+                            !(filledFields.Contains("authorReviewer") && item.Label is ("작성자" or "검토자"))).ToArray();
+                        if (remainingMetadata.Length > 0)
+                            content.Add(CreateTable(remainingMetadata.Select(x => new[] { x.Label, x.Value }), header: false, labelColumn: true));
+                        content.AddRange(reportBlocks);
+                        InsertReportBody(body, content);
+                    }
+                }
                 part.Document.Save();
 
                 var error = new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document).FirstOrDefault();
@@ -145,6 +158,8 @@ public static partial class DocumentExporter
     {
         var participants = meeting?.ParticipantMetadata;
         var attendees = seminar?.Attendees ?? ReportMarkdownRenderer.MeetingAttendees(meeting);
+        var author = FirstValue(seminar?.Author, meeting?.Author, settings.DefaultAuthor);
+        var reviewer = FirstValue(seminar?.Reviewer, meeting?.Reviewer, settings.DefaultReviewer);
         return new(StringComparer.Ordinal)
         {
             ["title"] = FirstValue(seminar?.TrainingName, meeting?.Topic, ReportDraftParser.ParseMeeting(markdown).Topic),
@@ -153,8 +168,9 @@ public static partial class DocumentExporter
             ["location"] = FirstValue(seminar?.Location, meeting?.Location),
             ["attendees"] = attendees,
             ["company"] = FirstValue(participants?.Own.Company, settings.DefaultCompany),
-            ["author"] = FirstValue(seminar?.Author, meeting?.Author, settings.DefaultAuthor),
-            ["reviewer"] = FirstValue(seminar?.Reviewer, meeting?.Reviewer, settings.DefaultReviewer),
+            ["author"] = author,
+            ["reviewer"] = reviewer,
+            ["authorReviewer"] = string.Join(" / ", new[] { author, reviewer }.Where(value => value.Length > 0)),
             ["counterparty"] = FirstValue(report.CounterpartyName),
             ["summary"] = FirstValue(seminar?.Summary, seminar?.Overview, meeting?.Summary),
             ["discussion"] = FirstValue(seminar?.Sessions, meeting?.Discussion),
@@ -226,6 +242,99 @@ public static partial class DocumentExporter
         return run;
     }
 
+    private static W.Table CreateMeetingTable(ReportStyle style, Dictionary<string, string> fields,
+        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, IReadOnlyList<OpenXmlElement> reportBlocks)
+    {
+        int[] widths = [1400, 3453, 1600, 3253];
+        const string border = "CBD5E1";
+        var table = new W.Table(new W.TableProperties(
+            new W.TableWidth { Width = "9706", Type = W.TableWidthUnitValues.Dxa },
+            new W.TableBorders(
+                new W.TopBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
+                new W.LeftBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
+                new W.BottomBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
+                new W.RightBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
+                new W.InsideHorizontalBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
+                new W.InsideVerticalBorder { Val = W.BorderValues.Single, Color = border, Size = 4 }),
+            new W.TableLayout { Type = W.TableLayoutValues.Fixed }),
+            new W.TableGrid(widths.Select(width => new W.GridColumn { Width = width.ToString() })));
+
+        var title = TextCell(0, Label(style), span: 4, shaded: true, size: "26");
+        title.GetFirstChild<W.Paragraph>()!.ParagraphProperties =
+            new W.ParagraphProperties(new W.Justification { Val = W.JustificationValues.Center });
+        table.Append(
+            new W.TableRow(title),
+            new W.TableRow(TextCell(0, "주제", shaded: true), TextCell(1, fields["title"], span: 3)),
+            new W.TableRow(
+                TextCell(0, "참석자", shaded: true, merge: W.MergedCellValues.Restart),
+                TextCell(1, fields["attendees"], merge: W.MergedCellValues.Restart),
+                TextCell(2, "작성자/검수자", shaded: true), TextCell(3, fields["authorReviewer"])),
+            new W.TableRow(
+                TextCell(0, "", shaded: true, merge: W.MergedCellValues.Continue),
+                TextCell(1, "", merge: W.MergedCellValues.Continue),
+                TextCell(2, "날짜시간", shaded: true), TextCell(3, fields["dateTime"])),
+            new W.TableRow(
+                TextCell(0, "", shaded: true, merge: W.MergedCellValues.Continue),
+                TextCell(1, "", merge: W.MergedCellValues.Continue),
+                TextCell(2, "장소", shaded: true), TextCell(3, fields["location"])));
+
+        foreach (var (label, value) in Fields(("회사", fields["company"]), ("상대 회사", fields["counterparty"])))
+            table.Append(new W.TableRow(TextCell(0, label, shaded: true), TextCell(1, value, span: 3)));
+
+        var summaryLabel = style == ReportStyle.Partnering ? "파트너링 내용 (요약)" : "회의내용 (요약)";
+        table.Append(new W.TableRow(TextCell(0, summaryLabel, span: 4, shaded: true)),
+            ContentRow(renderer.Blocks(FirstValue(meeting.Summary, parsed.Summary), preserveSoftBreaks: true)),
+            new W.TableRow(TextCell(0, "No.", shaded: true), TextCell(1, "할 일 목록", shaded: true),
+                TextCell(2, "담당자", shaded: true), TextCell(3, "기한", shaded: true)));
+
+        var tasks = (meeting.FollowUps.Count > 0 ? meeting.FollowUps : parsed.FollowUps)
+            .Where(item => !string.IsNullOrWhiteSpace(item.Task)).ToArray();
+        if (tasks.Length == 0)
+            table.Append(new W.TableRow(TextCell(0, ""), TextCell(1, ""), TextCell(2, ""), TextCell(3, "")));
+        for (var i = 0; i < tasks.Length; i++)
+            table.Append(new W.TableRow(TextCell(0, (i + 1).ToString()), TextCell(1, tasks[i].Task),
+                TextCell(2, tasks[i].Owner), TextCell(3, tasks[i].DueDate)));
+
+        var additionalDetails = ReportMarkdownRenderer.Render(new MeetingReportDraft
+        {
+            Discussion = meeting.Discussion.Trim() == parsed.Discussion ? "" : meeting.Discussion,
+            Qa = meeting.Qa.Trim() == parsed.Qa ? "" : meeting.Qa
+        });
+        table.Append(new W.TableRow(TextCell(0, "상세 진행 내용", span: 4, shaded: true)),
+            ContentRow(reportBlocks.Concat(renderer.Blocks(additionalDetails))));
+        return table;
+
+        W.TableCell Cell(int column, int span, bool shaded, W.MergedCellValues? merge = null)
+        {
+            var properties = new W.TableCellProperties(
+                new W.TableCellWidth { Width = widths.Skip(column).Take(span).Sum().ToString(), Type = W.TableWidthUnitValues.Dxa });
+            if (span > 1)
+                properties.Append(new W.GridSpan { Val = span });
+            if (merge is { } value)
+                properties.Append(new W.VerticalMerge { Val = value });
+            if (shaded)
+                properties.Append(new W.Shading { Val = W.ShadingPatternValues.Clear, Fill = "F1F5F9" });
+            return new W.TableCell(properties);
+        }
+
+        W.TableCell TextCell(int column, string text, int span = 1, bool shaded = false, string size = "18",
+            W.MergedCellValues? merge = null)
+        {
+            var cell = Cell(column, span, shaded, merge);
+            cell.Append(Paragraph(text, size, bold: shaded));
+            return cell;
+        }
+
+        W.TableRow ContentRow(IEnumerable<OpenXmlElement> blocks)
+        {
+            var cell = Cell(0, 4, shaded: false);
+            cell.Append(blocks);
+            if (cell.LastChild is not W.Paragraph)
+                cell.Append(new W.Paragraph());
+            return new W.TableRow(cell);
+        }
+    }
+
     private static W.Table CreateTable(IEnumerable<string[]> rows, bool header, bool labelColumn = false)
     {
         var table = new W.Table(new W.TableProperties(
@@ -258,7 +367,10 @@ public static partial class DocumentExporter
 
     private sealed class WordRenderer(MainDocumentPart part)
     {
-        public IEnumerable<OpenXmlElement> Blocks(ContainerBlock blocks, int depth)
+        public IEnumerable<OpenXmlElement> Blocks(string markdown, bool preserveSoftBreaks = false) =>
+            Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), depth: 0, preserveSoftBreaks);
+
+        private IEnumerable<OpenXmlElement> Blocks(ContainerBlock blocks, int depth, bool preserveSoftBreaks)
         {
             foreach (var block in blocks)
             {
@@ -271,10 +383,10 @@ public static partial class DocumentExporter
                         yield return paragraph;
                         break;
                     case ParagraphBlock text:
-                        yield return new W.Paragraph(Runs(text.Inline, "18"));
+                        yield return new W.Paragraph(Runs(text.Inline, "18", preserveSoftBreaks: preserveSoftBreaks));
                         break;
                     case ListBlock list:
-                        foreach (var element in List(list, depth))
+                        foreach (var element in List(list, depth, preserveSoftBreaks))
                             yield return element;
                         break;
                     case Table table:
@@ -287,14 +399,14 @@ public static partial class DocumentExporter
                         yield return Paragraph(code.Lines.ToString());
                         break;
                     case ContainerBlock container:
-                        foreach (var element in Blocks(container, depth))
+                        foreach (var element in Blocks(container, depth, preserveSoftBreaks))
                             yield return element;
                         break;
                 }
             }
         }
 
-        private IEnumerable<OpenXmlElement> List(ListBlock list, int depth)
+        private IEnumerable<OpenXmlElement> List(ListBlock list, int depth, bool preserveSoftBreaks)
         {
             var numberingPart = part.NumberingDefinitionsPart ?? part.AddNewPart<NumberingDefinitionsPart>();
             var numbering = numberingPart.Numbering ??= new W.Numbering();
@@ -324,7 +436,7 @@ public static partial class DocumentExporter
             foreach (var item in list.OfType<ListItemBlock>())
             {
                 var first = true;
-                foreach (var element in Blocks(item, depth + 1))
+                foreach (var element in Blocks(item, depth + 1, preserveSoftBreaks))
                 {
                     if (first && element is W.Paragraph paragraph)
                     {
@@ -338,7 +450,8 @@ public static partial class DocumentExporter
             }
         }
 
-        private static IEnumerable<W.Run> Runs(ContainerInline? inlines, string size, bool bold = false, bool italic = false)
+        private static IEnumerable<W.Run> Runs(ContainerInline? inlines, string size, bool bold = false, bool italic = false,
+            bool preserveSoftBreaks = false)
         {
             if (inlines is null)
                 yield break;
@@ -353,17 +466,17 @@ public static partial class DocumentExporter
                         yield return Run(code.Content, size, bold, italic);
                         break;
                     case LineBreakInline lineBreak:
-                        yield return lineBreak.IsHard ? new W.Run(new W.Break()) : Run(" ", size, bold, italic);
+                        yield return lineBreak.IsHard || preserveSoftBreaks ? new W.Run(new W.Break()) : Run(" ", size, bold, italic);
                         break;
                     case HtmlEntityInline entity:
                         yield return Run(entity.Transcoded.ToString(), size, bold, italic);
                         break;
                     case EmphasisInline emphasis:
-                        foreach (var run in Runs(emphasis, size, bold || emphasis.DelimiterCount >= 2, italic || emphasis.DelimiterCount == 1))
+                        foreach (var run in Runs(emphasis, size, bold || emphasis.DelimiterCount >= 2, italic || emphasis.DelimiterCount == 1, preserveSoftBreaks))
                             yield return run;
                         break;
                     case ContainerInline container:
-                        foreach (var run in Runs(container, size, bold, italic))
+                        foreach (var run in Runs(container, size, bold, italic, preserveSoftBreaks))
                             yield return run;
                         break;
                 }

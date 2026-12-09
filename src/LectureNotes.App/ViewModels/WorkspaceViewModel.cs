@@ -319,6 +319,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         }
         finally { _loading = false; }
         OnPropertyChanged(nameof(Lecture));
+        RefreshReportGeneration();
         RefreshDocumentInfo();
         NotifyState();
     }
@@ -384,6 +385,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             {
                 _lastSavedReport = snapshot.FinalReport;
                 RefreshReportLists();
+                RefreshReportGeneration();
                 RefreshDocumentInfo();
             }
         }
