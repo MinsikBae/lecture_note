@@ -37,17 +37,32 @@ public sealed class AliasStore(string? path = null)
 
     public string ExportJson() => JsonSerializer.Serialize(_entries, ArchiveJson.Options);
 
-    public string ApplyReplacements(string text) => Replace(text, ActiveEntries());
+    public string ApplyReplacements(string text) => Replace(text, _entries);
 
     internal static string Replace(string text, IEnumerable<AliasEntry> entries)
     {
-        var map = entries.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Before))
-            .OrderByDescending(x => x.Before.Length)
-            .DistinctBy(x => x.Before, StringComparer.Ordinal)
-            .ToDictionary(x => x.Before, x => x.After, StringComparer.Ordinal);
-        return map.Count == 0 ? text : Regex.Replace(text,
-            string.Join("|", map.Keys.Select(Regex.Escape)), match => map[match.Value], RegexOptions.CultureInvariant);
+        var aliases = ActiveEntries(entries);
+        if (aliases.Length == 0)
+            return text;
+
+        var map = aliases.ToDictionary(x => x.Before, x => x.After, StringComparer.OrdinalIgnoreCase);
+        return Regex.Replace(text,
+            string.Join("|", aliases.Select(x => BuildAliasPattern(x.Before))),
+            // Regex can match Unicode case variants that OrdinalIgnoreCase does not equate.
+            match => map.TryGetValue(match.Value, out var replacement) ? replacement : match.Value,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
+
+    private static string BuildAliasPattern(string key)
+    {
+        // Disable case folding inside the guards so the character class stays ASCII-only.
+        var prefix = IsAsciiWord(key[0]) ? "(?<!(?-i:[A-Za-z0-9_]))" : "";
+        var suffix = IsAsciiWord(key[^1]) ? "(?!(?-i:[A-Za-z0-9_]))" : "";
+        return prefix + Regex.Escape(key) + suffix;
+    }
+
+    private static bool IsAsciiWord(char c) =>
+        c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_';
 
     public string BuildPromptHints()
     {
@@ -57,8 +72,13 @@ public sealed class AliasStore(string? path = null)
             JsonSerializer.Serialize(entries.Select(x => new { x.Before, x.After }), ArchiveJson.Options);
     }
 
-    private AliasEntry[] ActiveEntries() => _entries.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Before))
-        .OrderByDescending(x => x.Before.Length).DistinctBy(x => x.Before, StringComparer.Ordinal).ToArray();
+    private AliasEntry[] ActiveEntries() => ActiveEntries(_entries);
+
+    private static AliasEntry[] ActiveEntries(IEnumerable<AliasEntry> entries) =>
+        entries.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Before))
+            .OrderByDescending(x => x.Before.Length)
+            .DistinctBy(x => x.Before, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     private async Task ChangeAsync(Func<AliasEntry[], AliasEntry[]> change, CancellationToken cancellationToken)
     {

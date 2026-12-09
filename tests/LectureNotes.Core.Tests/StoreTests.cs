@@ -44,7 +44,7 @@ public sealed class AliasStoreTests
         await store.UpsertAsync(new AliasEntry { Before = "B", After = "$1" });
         await store.UpsertAsync(new AliasEntry { Before = "무시", After = "오류", Enabled = false });
         await store.UpsertAsync(new AliasEntry { Before = " " });
-        Assert.Equal("A B $1 a 무시", store.ApplyReplacements("A+B A B a 무시"));
+        Assert.Equal("A B $1 B 무시", store.ApplyReplacements("A+B A B a 무시"));
         Assert.DoesNotContain("무시", store.BuildPromptHints());
 
         var imported = new AliasStore(temp.FilePath("imported.json"));
@@ -52,6 +52,53 @@ public sealed class AliasStoreTests
         Assert.Equal(store.Entries.ToArray(), imported.Entries.ToArray());
         await Assert.ThrowsAsync<JsonException>(() => imported.ImportJsonAsync("[null]"));
         Assert.Equal(store.ExportJson(), imported.ExportJson());
+    }
+
+    [Fact]
+    public async Task MatchesAliasesAndDeduplicatesPromptHintsIgnoringCase()
+    {
+        using var temp = new TemporaryDirectory();
+        var store = new AliasStore(temp.FilePath("aliases.json"));
+        await store.UpsertAsync(new AliasEntry { Before = "gewas", After = "GWAS" });
+        await store.UpsertAsync(new AliasEntry { Before = "GEWAS", After = "duplicate" });
+
+        Assert.Equal("GWAS GWAS GWAS", store.ApplyReplacements("gewas GEWAS GeWaS"));
+        Assert.DoesNotContain("duplicate", store.BuildPromptHints());
+    }
+
+    [Fact]
+    public async Task PreservesAsciiWordsAndMatchesAliasesNextToKoreanParticles()
+    {
+        using var temp = new TemporaryDirectory();
+        var store = new AliasStore(temp.FilePath("aliases.json"));
+        await store.UpsertAsync(new AliasEntry { Before = "MR", After = "Mendelian Randomization" });
+        await store.UpsertAsync(new AliasEntry { Before = "코절리티", After = "causality" });
+
+        Assert.Equal(
+            "Mendelian Randomization (Mendelian Randomization) Mendelian Randomization을 Mendelian Randomization. MRI SMART NMR MR2 _MR causality가",
+            store.ApplyReplacements("MR (MR) MR을 MR. MRI SMART NMR MR2 _MR 코절리티가"));
+    }
+
+    [Fact]
+    public async Task MatchesLongerPhrasesBeforeShorterAliases()
+    {
+        using var temp = new TemporaryDirectory();
+        var store = new AliasStore(temp.FilePath("aliases.json"));
+        await store.UpsertAsync(new AliasEntry { Before = "causal", After = "short" });
+        await store.UpsertAsync(new AliasEntry { Before = "causal effect", After = "long" });
+
+        Assert.Equal("long short", store.ApplyReplacements("causal effect causal"));
+    }
+
+    [Fact]
+    public async Task KeepsBoundaryChecksAsciiOnlyAndHandlesUnicodeCaseVariants()
+    {
+        using var temp = new TemporaryDirectory();
+        var store = new AliasStore(temp.FilePath("aliases.json"));
+        await store.UpsertAsync(new AliasEntry { Before = "K", After = "potassium" });
+        await store.UpsertAsync(new AliasEntry { Before = "MR", After = "replacement" });
+
+        Assert.Equal("potassium K KreplacementK", store.ApplyReplacements("k K KMRK"));
     }
 }
 
