@@ -72,16 +72,20 @@ public static partial class DocumentExporter
                 var part = document.MainDocumentPart ?? throw new InvalidDataException("Template has no main document.");
                 var body = part.Document.Body ?? throw new InvalidDataException("Template has no document body.");
                 var renderer = new WordRenderer(part);
-                var reportBlocks = renderer.Blocks(markdown).ToArray();
-                if (templatePath is null && !isSeminar)
+                if (templatePath is null && isSeminar)
                 {
-                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, reportBlocks)]);
+                    var reportBlocks = Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline);
+                    InsertReportBody(body, [CreateSeminarTable(fields, seminar!, renderer, reportBlocks)]);
+                }
+                else if (templatePath is null)
+                {
+                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, markdown)]);
                 }
                 else
                 {
+                    var reportBlocks = renderer.Blocks(markdown).ToArray();
                     var filledFields = new HashSet<string>(StringComparer.Ordinal);
-                    IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] :
-                        FillTemplate(part, fields, followUps, templateMap, filledFields, renderer);
+                    var bodyTargets = FillTemplate(part, fields, followUps, templateMap, filledFields, renderer);
                     if (bodyTargets.Count > 0)
                     {
                         foreach (var target in bodyTargets)
@@ -90,8 +94,6 @@ public static partial class DocumentExporter
                     else if (!filledFields.Contains("summary") && !filledFields.Contains("discussion"))
                     {
                         var content = new List<OpenXmlElement>();
-                        if (templatePath is null)
-                            content.Add(Paragraph(Label(style), size: "26", bold: true));
                         var remainingMetadata = metadata.Where(item =>
                             !filledFields.Contains(Labels.GetValueOrDefault(item.Label) ?? "") &&
                             !(filledFields.Contains("authorReviewer") && item.Label is ("작성자" or "검토자"))).ToArray();
@@ -145,7 +147,7 @@ public static partial class DocumentExporter
         var part = document.AddMainDocumentPart();
         part.Document = new W.Document(new W.Body(new W.SectionProperties(
             new W.PageSize { Width = 11906, Height = 16838 },
-            new W.PageMargin { Top = 1100, Right = 1100, Bottom = 1100, Left = 1100, Header = 550, Footer = 550, Gutter = 0 })));
+            new W.PageMargin { Top = 1701, Right = 1440, Bottom = 1440, Left = 1440, Header = 567, Footer = 992, Gutter = 0 })));
         return document;
     }
 
@@ -246,95 +248,187 @@ public static partial class DocumentExporter
     }
 
     private static W.Table CreateMeetingTable(ReportStyle style, Dictionary<string, string> fields,
-        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, IReadOnlyList<OpenXmlElement> reportBlocks)
+        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, string markdown)
     {
-        int[] widths = [1400, 3453, 1600, 3253];
-        const string border = "CBD5E1";
-        var table = new W.Table(new W.TableProperties(
-            new W.TableWidth { Width = "9706", Type = W.TableWidthUnitValues.Dxa },
-            new W.TableBorders(
-                new W.TopBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
-                new W.LeftBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
-                new W.BottomBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
-                new W.RightBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
-                new W.InsideHorizontalBorder { Val = W.BorderValues.Single, Color = border, Size = 4 },
-                new W.InsideVerticalBorder { Val = W.BorderValues.Single, Color = border, Size = 4 }),
-            new W.TableLayout { Type = W.TableLayoutValues.Fixed }),
-            new W.TableGrid(widths.Select(width => new W.GridColumn { Width = width.ToString() })));
+        int[] widths = [643, 209, 4535, 142, 1276, 283, 1701];
+        const string gray = "D9D9D9";
+        var table = CreateBoxedTable(widths);
 
-        var title = TextCell(0, Label(style), span: 4, shaded: true, size: "26");
-        title.GetFirstChild<W.Paragraph>()!.ParagraphProperties =
-            new W.ParagraphProperties(new W.Justification { Val = W.JustificationValues.Center });
         table.Append(
-            new W.TableRow(title),
-            new W.TableRow(TextCell(0, "주제", shaded: true), TextCell(1, fields["title"], span: 3)),
-            new W.TableRow(
-                TextCell(0, "참석자", shaded: true, merge: W.MergedCellValues.Restart),
-                TextCell(1, fields["attendees"], merge: W.MergedCellValues.Restart),
-                TextCell(2, "작성자/검수자", shaded: true), TextCell(3, fields["authorReviewer"])),
-            new W.TableRow(
-                TextCell(0, "", shaded: true, merge: W.MergedCellValues.Continue),
-                TextCell(1, "", merge: W.MergedCellValues.Continue),
-                TextCell(2, "날짜시간", shaded: true), TextCell(3, fields["dateTime"])),
-            new W.TableRow(
-                TextCell(0, "", shaded: true, merge: W.MergedCellValues.Continue),
-                TextCell(1, "", merge: W.MergedCellValues.Continue),
-                TextCell(2, "장소", shaded: true), TextCell(3, fields["location"])));
+            Row(420, TextCell(0, 7, Label(style), fill: "AEAAAA", size: "24")),
+            Row(426, TextCell(0, 2, "주제", fill: gray), TextCell(2, 5, fields["title"])),
+            Row(300, TextCell(0, 2, "참석자", fill: gray, merge: W.MergedCellValues.Restart),
+                TextCell(2, 1, fields["attendees"], merge: W.MergedCellValues.Restart),
+                TextCell(3, 2, "작성자/검수자", fill: gray), TextCell(5, 2, fields["authorReviewer"])),
+            Row(300, TextCell(0, 2, "", fill: gray, merge: W.MergedCellValues.Continue),
+                TextCell(2, 1, "", merge: W.MergedCellValues.Continue),
+                TextCell(3, 2, "날짜시간", fill: gray), TextCell(5, 2, fields["dateTime"])),
+            Row(304, TextCell(0, 2, "", fill: gray, merge: W.MergedCellValues.Continue),
+                TextCell(2, 1, "", merge: W.MergedCellValues.Continue),
+                TextCell(3, 2, "장소", fill: gray), TextCell(5, 2, fields["location"])));
 
         foreach (var (label, value) in Fields(("회사", fields["company"]), ("상대 회사", fields["counterparty"])))
-            table.Append(new W.TableRow(TextCell(0, label, shaded: true), TextCell(1, value, span: 3)));
+            table.Append(new W.TableRow(TextCell(0, 2, label, fill: gray), TextCell(2, 5, value)));
 
         var summaryLabel = style == ReportStyle.Partnering ? "파트너링 내용 (요약)" : "회의내용 (요약)";
-        table.Append(new W.TableRow(TextCell(0, summaryLabel, span: 4, shaded: true)),
-            ContentRow(renderer.Blocks(FirstValue(meeting.Summary, parsed.Summary), preserveSoftBreaks: true)),
-            new W.TableRow(TextCell(0, "No.", shaded: true), TextCell(1, "할 일 목록", shaded: true),
-                TextCell(2, "담당자", shaded: true), TextCell(3, "기한", shaded: true)));
+        var summary = FirstValue(meeting.Summary, parsed.Summary);
+        table.Append(Row(320, TextCell(0, 7, summaryLabel, fill: gray)),
+            ContentRow(1323, renderer.Blocks(summary, preserveSoftBreaks: true)),
+            Row(407, TextCell(0, 4, "할 일 목록", fill: gray),
+                TextCell(4, 2, "담당자", fill: gray), TextCell(6, 1, "기한", fill: gray)));
 
         var tasks = (meeting.FollowUps.Count > 0 ? meeting.FollowUps : parsed.FollowUps)
             .Where(item => !string.IsNullOrWhiteSpace(item.Task)).ToArray();
-        if (tasks.Length == 0)
-            table.Append(new W.TableRow(TextCell(0, ""), TextCell(1, ""), TextCell(2, ""), TextCell(3, "")));
-        for (var i = 0; i < tasks.Length; i++)
-            table.Append(new W.TableRow(TextCell(0, (i + 1).ToString()), TextCell(1, tasks[i].Task),
-                TextCell(2, tasks[i].Owner), TextCell(3, tasks[i].DueDate)));
+        for (var i = 0; i < Math.Max(1, tasks.Length); i++)
+        {
+            var task = tasks.Length == 0 ? null : tasks[i];
+            table.Append(new W.TableRow(RowHeight(411, W.HeightRuleValues.AtLeast),
+                TextCell(0, 1, task is null ? "" : (i + 1).ToString(), fill: gray),
+                TextCell(1, 3, task?.Task ?? ""), TextCell(4, 2, task?.Owner ?? "", centered: true),
+                TextCell(6, 1, task?.DueDate ?? "", centered: true)));
+        }
 
+        var document = Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline);
+        var details = renderer.Blocks(MeetingDetailBlocks(document, fields["title"].Length > 0,
+            summary.Length > 0, tasks.Length > 0)).ToList();
         var additionalDetails = ReportMarkdownRenderer.Render(new MeetingReportDraft
         {
             Discussion = meeting.Discussion.Trim() == parsed.Discussion ? "" : meeting.Discussion,
             Qa = meeting.Qa.Trim() == parsed.Qa ? "" : meeting.Qa
         });
-        table.Append(new W.TableRow(TextCell(0, "상세 진행 내용", span: 4, shaded: true)),
-            ContentRow(reportBlocks.Concat(renderer.Blocks(additionalDetails))));
+        details.AddRange(renderer.Blocks(additionalDetails));
+        table.Append(Row(320, TextCell(0, 7, "상세 진행 내용", fill: "FFF2CC")),
+            ContentRow(4950, details.Count == 0 ? renderer.Blocks(document) : details));
         return table;
 
-        W.TableCell Cell(int column, int span, bool shaded, W.MergedCellValues? merge = null)
-        {
-            var properties = new W.TableCellProperties(
-                new W.TableCellWidth { Width = widths.Skip(column).Take(span).Sum().ToString(), Type = W.TableWidthUnitValues.Dxa });
-            if (span > 1)
-                properties.Append(new W.GridSpan { Val = span });
-            if (merge is { } value)
-                properties.Append(new W.VerticalMerge { Val = value });
-            if (shaded)
-                properties.Append(new W.Shading { Val = W.ShadingPatternValues.Clear, Fill = "F1F5F9" });
-            return new W.TableCell(properties);
-        }
+        W.TableCell TextCell(int column, int span, string text, string? fill = null, string size = "18",
+            W.MergedCellValues? merge = null, bool centered = false) =>
+            BoxedTextCell(widths, column, span, text, fill, size, merge, centered);
 
-        W.TableCell TextCell(int column, string text, int span = 1, bool shaded = false, string size = "18",
-            W.MergedCellValues? merge = null)
-        {
-            var cell = Cell(column, span, shaded, merge);
-            cell.Append(Paragraph(text, size, bold: shaded));
-            return cell;
-        }
+        W.TableRow ContentRow(uint height, IEnumerable<OpenXmlElement> blocks) =>
+            BoxedContentRow(widths, height, blocks);
+    }
 
-        W.TableRow ContentRow(IEnumerable<OpenXmlElement> blocks)
+    private static W.Table CreateSeminarTable(Dictionary<string, string> fields, SeminarReportDraft seminar,
+        WordRenderer renderer, MarkdownDocument reportBlocks)
+    {
+        int[] widths = [1400, 2689, 1300, 850, 850, 850, 850];
+        const string gray = "D9D9D9";
+        var table = CreateBoxedTable(widths);
+        var blocks = renderer.Blocks(reportBlocks).ToArray();
+        var skipTitle = reportBlocks.FirstOrDefault() is HeadingBlock { Level: 1 } &&
+            blocks.FirstOrDefault() is W.Paragraph title &&
+            string.Equals(title.InnerText.Trim(), fields["title"].Trim(), StringComparison.Ordinal);
+
+        table.Append(
+            Row(360, TextCell(0, 3, "교육(훈련) 결과보고서", "F2F2F2", "28", W.MergedCellValues.Restart),
+                TextCell(3, 1, "결재", gray, merge: W.MergedCellValues.Restart),
+                TextCell(4, 1, "작 성", gray), TextCell(5, 1, "검 토", gray), TextCell(6, 1, "승 인", gray)),
+            Row(620, TextCell(0, 3, "", "F2F2F2", merge: W.MergedCellValues.Continue),
+                TextCell(3, 1, "", gray, merge: W.MergedCellValues.Continue),
+                TextCell(4, 1, fields["author"], centered: true), TextCell(5, 1, fields["reviewer"], centered: true),
+                TextCell(6, 1, seminar.Approver ?? "", centered: true)),
+            Row(360, TextCell(0, 1, "교육 일자", gray), TextCell(1, 1, FirstValue(seminar.TrainingDate, fields["dateTime"])),
+                TextCell(2, 1, "교육 구분", gray), TextCell(3, 4, FirstValue(seminar.Category, "□ 사내 교육   ■ 사외 교육"))),
+            Row(360, TextCell(0, 1, "교육 시간", gray), TextCell(1, 1, seminar.TrainingTime ?? ""),
+                TextCell(2, 1, "대상인원", gray), TextCell(3, 4, seminar.TargetCount ?? "")),
+            Row(360, TextCell(0, 1, "교육 장소", gray), TextCell(1, 1, fields["location"]),
+                TextCell(2, 1, "참석인원", gray), TextCell(3, 4, fields["attendees"])),
+            Row(360, TextCell(0, 1, "교육 자료", gray), TextCell(1, 1, FirstValue(seminar.Materials, "-")),
+                TextCell(2, 1, "강 사", gray), TextCell(3, 4, seminar.Instructors ?? "")),
+            Row(400, TextCell(0, 1, "교육 및 훈련명", gray), TextCell(1, 6, fields["title"])),
+            Row(360, TextCell(0, 7, "교 육 내 용", gray)),
+            BoxedContentRow(widths, 5200, skipTitle ? blocks.Skip(1) : blocks));
+        return table;
+
+        W.TableCell TextCell(int column, int span, string text, string? fill = null, string size = "18",
+            W.MergedCellValues? merge = null, bool centered = false) =>
+            BoxedTextCell(widths, column, span, text, fill, size, merge, centered);
+    }
+
+    private static W.Table CreateBoxedTable(int[] widths)
+    {
+        const string border = "000000";
+        return new W.Table(new W.TableProperties(
+            new W.TableWidth { Width = widths.Sum().ToString(), Type = W.TableWidthUnitValues.Dxa },
+            new W.TableBorders(
+                new W.TopBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 },
+                new W.LeftBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 },
+                new W.BottomBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 },
+                new W.RightBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 },
+                new W.InsideHorizontalBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 },
+                new W.InsideVerticalBorder { Val = W.BorderValues.Single, Color = border, Size = 4, Space = 0 }),
+            new W.TableLayout { Type = W.TableLayoutValues.Fixed }),
+            new W.TableGrid(widths.Select(width => new W.GridColumn { Width = width.ToString() })));
+    }
+
+    private static W.TableCell BoxedCell(int[] widths, int column, int span, string? fill = null,
+        W.MergedCellValues? merge = null, bool verticallyCentered = false)
+    {
+        var properties = new W.TableCellProperties(
+            new W.TableCellWidth { Width = widths.Skip(column).Take(span).Sum().ToString(), Type = W.TableWidthUnitValues.Dxa });
+        if (span > 1)
+            properties.Append(new W.GridSpan { Val = span });
+        if (merge is { } value)
+            properties.Append(new W.VerticalMerge { Val = value });
+        if (fill is not null)
+            properties.Append(new W.Shading { Val = W.ShadingPatternValues.Clear, Fill = fill });
+        if (verticallyCentered)
+            properties.Append(new W.TableCellVerticalAlignment { Val = W.TableVerticalAlignmentValues.Center });
+        return new W.TableCell(properties);
+    }
+
+    private static W.TableCell BoxedTextCell(int[] widths, int column, int span, string text, string? fill,
+        string size, W.MergedCellValues? merge, bool centered)
+    {
+        var cell = BoxedCell(widths, column, span, fill, merge, verticallyCentered: true);
+        var paragraph = Paragraph(text, size, bold: fill is not null);
+        if (centered || fill is not null)
+            paragraph.ParagraphProperties = new W.ParagraphProperties(new W.Justification { Val = W.JustificationValues.Center });
+        cell.Append(paragraph);
+        return cell;
+    }
+
+    private static W.TableRow BoxedContentRow(int[] widths, uint height, IEnumerable<OpenXmlElement> blocks)
+    {
+        var cell = BoxedCell(widths, 0, widths.Length);
+        cell.Append(blocks);
+        if (cell.LastChild is not W.Paragraph)
+            cell.Append(new W.Paragraph());
+        return new W.TableRow(RowHeight(height, W.HeightRuleValues.AtLeast), cell);
+    }
+
+    private static W.TableRow Row(uint height, params W.TableCell[] cells)
+    {
+        var row = new W.TableRow(RowHeight(height));
+        row.Append(cells);
+        return row;
+    }
+
+    private static W.TableRowProperties RowHeight(uint height, W.HeightRuleValues? rule = null) =>
+        new(new W.TableRowHeight { Val = height, HeightType = rule });
+
+    private static IEnumerable<Block> MeetingDetailBlocks(MarkdownDocument document, bool hasTitle, bool hasSummary, bool hasTasks)
+    {
+        int? skippedSectionLevel = null;
+        foreach (var block in document)
         {
-            var cell = Cell(0, 4, shaded: false);
-            cell.Append(blocks);
-            if (cell.LastChild is not W.Paragraph)
-                cell.Append(new W.Paragraph());
-            return new W.TableRow(cell);
+            if (block is HeadingBlock heading)
+            {
+                if (hasTitle && heading.Level == 1 && ReferenceEquals(block, document[0]))
+                    continue;
+                if (heading.Level <= skippedSectionLevel)
+                    skippedSectionLevel = null;
+
+                var text = string.Concat(heading.Inline?.Descendants<LiteralInline>().Select(inline => inline.Content.ToString()) ?? []);
+                var name = string.Concat(text.Where(char.IsLetterOrDigit));
+                if ((hasSummary && heading.Level == 2 && name is ("핵심요약" or "요약")) ||
+                    (hasTasks && heading.Level is (2 or 3) && name is ("후속조치" or "할일목록")))
+                    skippedSectionLevel ??= heading.Level;
+            }
+
+            if (skippedSectionLevel is null)
+                yield return block;
         }
     }
 
@@ -371,9 +465,9 @@ public static partial class DocumentExporter
     private sealed class WordRenderer(MainDocumentPart part)
     {
         public IEnumerable<OpenXmlElement> Blocks(string markdown, bool preserveSoftBreaks = false) =>
-            Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), depth: 0, preserveSoftBreaks);
+            Blocks(Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline), preserveSoftBreaks: preserveSoftBreaks);
 
-        private IEnumerable<OpenXmlElement> Blocks(ContainerBlock blocks, int depth, bool preserveSoftBreaks)
+        public IEnumerable<OpenXmlElement> Blocks(IEnumerable<Block> blocks, int depth = 0, bool preserveSoftBreaks = false)
         {
             foreach (var block in blocks)
             {
