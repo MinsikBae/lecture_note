@@ -13,6 +13,7 @@ public static partial class DocumentExporter
         ["작성자/검수자"] = "authorReviewer", ["작성자/검토자"] = "authorReviewer",
         ["회의내용 (요약)"] = "summary", ["회의내용(요약)"] = "summary", ["파트너링 내용 (요약)"] = "summary",
         ["상세 진행 내용"] = "body", ["상세내용"] = "body", ["할 일 목록"] = "followUps",
+        ["실행 과제"] = "followUps", ["액션 아이템"] = "followUps",
         ["제목"] = "title", ["주제"] = "title", ["교육명"] = "title", ["일시"] = "dateTime",
         ["장소"] = "location", ["회사"] = "company", ["우리 회사"] = "company", ["상대회사"] = "counterparty",
         ["상대 회사"] = "counterparty", ["외부 회사"] = "counterparty",
@@ -163,7 +164,7 @@ public static partial class DocumentExporter
         static bool IsActionItemHeader(W.TableCell[] cells)
         {
             var labels = cells.Select(CellLabel).ToArray();
-            return labels.Contains("할 일 목록") || (labels.Contains("후속 조치") &&
+            return labels.Contains("할 일 목록") || (labels.Any(label => label is "후속 조치" or "실행 과제" or "액션 아이템") &&
                 labels.Any(label => label is "담당자" or "기한"));
         }
     }
@@ -192,7 +193,7 @@ public static partial class DocumentExporter
         paragraph.Append(replacement);
     }
 
-    private static void FillReportBody(OpenXmlElement target, IReadOnlyList<OpenXmlElement> content)
+    internal static void FillReportBody(OpenXmlElement target, IReadOnlyList<OpenXmlElement> content)
     {
         if (target is W.TableCell cell)
         {

@@ -17,10 +17,16 @@ public enum DocumentFormat { Markdown, Html, Docx }
 
 public static partial class DocumentExporter
 {
+    public static Task ExportAsync(string destination, FinalReport report, LectureNotes.Core.Export.DocumentFormat format,
+        MeetingReportDraft? meeting, SeminarReportDraft? seminar, string? templatePath,
+        CancellationToken cancellationToken, DocxTemplateMapping? templateMap, AppSettings? settings) =>
+        ExportAsync(destination, report, format, meeting, seminar, templatePath, cancellationToken, templateMap, settings,
+            aiFillPlan: null);
+
     public static async Task ExportAsync(string destination, FinalReport report, LectureNotes.Core.Export.DocumentFormat format,
         MeetingReportDraft? meeting = null, SeminarReportDraft? seminar = null, string? templatePath = null,
         CancellationToken cancellationToken = default, DocxTemplateMapping? templateMap = null,
-        AppSettings? settings = null)
+        AppSettings? settings = null, DocxAiFillPlan? aiFillPlan = null)
     {
         var style = report.Style ?? ReportStyle.Meeting;
         var isSeminar = style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
@@ -80,6 +86,18 @@ public static partial class DocumentExporter
                 else if (templatePath is null)
                 {
                     InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, markdown)]);
+                }
+                else if (aiFillPlan is not null &&
+                    (aiFillPlan.Replacements.Count > 0 || !string.IsNullOrWhiteSpace(aiFillPlan.RichBodySlotId)))
+                {
+                    IReadOnlyList<OpenXmlElement> detailBlocks = [];
+                    if (!string.IsNullOrWhiteSpace(aiFillPlan.RichBodySlotId))
+                    {
+                        detailBlocks = isSeminar
+                            ? SeminarDetailBlocks(fields, renderer, Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline)).ToArray()
+                            : MeetingDetailBlocks(fields, meeting!, parsedMeeting, renderer, markdown);
+                    }
+                    DocxSlotFill.Apply(part, aiFillPlan, detailBlocks);
                 }
                 else
                 {
@@ -157,6 +175,19 @@ public static partial class DocumentExporter
         ReportStyle.Partnering => "파트너링 미팅 보고서",
         _ => "교육 결과보고서"
     };
+
+    public static IReadOnlyDictionary<string, string> GetDocxTemplateMetadata(FinalReport report,
+        MeetingReportDraft? meeting, SeminarReportDraft? seminar, AppSettings settings)
+    {
+        var parsedMeeting = ReportDraftParser.ParseMeeting(report.Markdown);
+        var isSeminar = report.Style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
+        var fields = ExportFields(report, isSeminar ? null : meeting ?? parsedMeeting,
+            isSeminar ? seminar ?? ReportDraftParser.ParseSeminar(report.Markdown) : null,
+            settings, parsedMeeting.Topic, []);
+        string[] keys = ["title", "dateTime", "location", "attendees", "company", "counterparty",
+            "author", "reviewer", "authorReviewer"];
+        return keys.ToDictionary(key => key, key => fields[key], StringComparer.Ordinal);
+    }
 
     private static Dictionary<string, string> ExportFields(FinalReport report, MeetingReportDraft? meeting,
         SeminarReportDraft? seminar, AppSettings settings, string parsedTopic, IReadOnlyList<MeetingFollowUp> followUps)
@@ -288,17 +319,9 @@ public static partial class DocumentExporter
                 TextCell(6, 1, task?.DueDate ?? "", centered: true)));
         }
 
-        var document = Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline);
-        var details = renderer.Blocks(MeetingDetailBlocks(document, fields["title"].Length > 0,
-            summary.Length > 0, tasks.Length > 0)).ToList();
-        var additionalDetails = ReportMarkdownRenderer.Render(new MeetingReportDraft
-        {
-            Discussion = meeting.Discussion.Trim() == parsed.Discussion ? "" : meeting.Discussion,
-            Qa = meeting.Qa.Trim() == parsed.Qa ? "" : meeting.Qa
-        });
-        details.AddRange(renderer.Blocks(additionalDetails));
+        var details = MeetingDetailBlocks(fields, meeting, parsed, renderer, markdown);
         table.Append(Row(320, TextCell(0, 7, "상세 진행 내용", fill: "FFF2CC")),
-            ContentRow(4950, details.Count == 0 ? renderer.Blocks(document) : details));
+            ContentRow(4950, details.Count == 0 ? renderer.Blocks(markdown) : details));
         return table;
 
         W.TableCell TextCell(int column, int span, string text, string? fill = null, string size = "18",
@@ -309,17 +332,39 @@ public static partial class DocumentExporter
             BoxedContentRow(widths, height, blocks);
     }
 
+    private static IReadOnlyList<OpenXmlElement> MeetingDetailBlocks(Dictionary<string, string> fields,
+        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, string markdown)
+    {
+        var document = Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline);
+        var summary = FirstValue(meeting.Summary, parsed.Summary);
+        var tasks = meeting.FollowUps.Count > 0 ? meeting.FollowUps : parsed.FollowUps;
+        var details = renderer.Blocks(MeetingDetailBlocks(document, fields["title"].Length > 0,
+            summary.Length > 0, tasks.Any(item => !string.IsNullOrWhiteSpace(item.Task)))).ToList();
+        var additionalDetails = ReportMarkdownRenderer.Render(new MeetingReportDraft
+        {
+            Discussion = meeting.Discussion.Trim() == parsed.Discussion ? "" : meeting.Discussion,
+            Qa = meeting.Qa.Trim() == parsed.Qa ? "" : meeting.Qa
+        });
+        details.AddRange(renderer.Blocks(additionalDetails));
+        return details;
+    }
+
+    private static IEnumerable<OpenXmlElement> SeminarDetailBlocks(Dictionary<string, string> fields,
+        WordRenderer renderer, MarkdownDocument reportBlocks)
+    {
+        var blocks = renderer.Blocks(reportBlocks).ToArray();
+        var skipTitle = reportBlocks.FirstOrDefault() is HeadingBlock { Level: 1 } &&
+            blocks.FirstOrDefault() is W.Paragraph title &&
+            string.Equals(title.InnerText.Trim(), fields["title"].Trim(), StringComparison.Ordinal);
+        return skipTitle ? blocks.Skip(1) : blocks;
+    }
+
     private static W.Table CreateSeminarTable(Dictionary<string, string> fields, SeminarReportDraft seminar,
         WordRenderer renderer, MarkdownDocument reportBlocks)
     {
         int[] widths = [1400, 2689, 1300, 850, 850, 850, 850];
         const string gray = "D9D9D9";
         var table = CreateBoxedTable(widths);
-        var blocks = renderer.Blocks(reportBlocks).ToArray();
-        var skipTitle = reportBlocks.FirstOrDefault() is HeadingBlock { Level: 1 } &&
-            blocks.FirstOrDefault() is W.Paragraph title &&
-            string.Equals(title.InnerText.Trim(), fields["title"].Trim(), StringComparison.Ordinal);
-
         table.Append(
             Row(360, TextCell(0, 3, "교육(훈련) 결과보고서", "F2F2F2", "28", W.MergedCellValues.Restart),
                 TextCell(3, 1, "결재", gray, merge: W.MergedCellValues.Restart),
@@ -338,7 +383,7 @@ public static partial class DocumentExporter
                 TextCell(2, 1, "강 사", gray), TextCell(3, 4, seminar.Instructors ?? "")),
             Row(400, TextCell(0, 1, "교육 및 훈련명", gray), TextCell(1, 6, fields["title"])),
             Row(360, TextCell(0, 7, "교 육 내 용", gray)),
-            BoxedContentRow(widths, 5200, skipTitle ? blocks.Skip(1) : blocks));
+            BoxedContentRow(widths, 5200, SeminarDetailBlocks(fields, renderer, reportBlocks)));
         return table;
 
         W.TableCell TextCell(int column, int span, string text, string? fill = null, string size = "18",
@@ -423,7 +468,7 @@ public static partial class DocumentExporter
                 var text = string.Concat(heading.Inline?.Descendants<LiteralInline>().Select(inline => inline.Content.ToString()) ?? []);
                 var name = string.Concat(text.Where(char.IsLetterOrDigit));
                 if ((hasSummary && heading.Level == 2 && name is ("핵심요약" or "요약")) ||
-                    (hasTasks && heading.Level is (2 or 3) && name is ("후속조치" or "할일목록")))
+                    (hasTasks && heading.Level is (2 or 3) && name is ("후속조치" or "할일목록" or "실행과제" or "액션아이템")))
                     skippedSectionLevel ??= heading.Level;
             }
 

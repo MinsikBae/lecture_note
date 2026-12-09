@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Input;
 using LectureNotes.Core;
 using LectureNotes.Core.Export;
@@ -358,33 +359,6 @@ public sealed partial class WorkspaceViewModel
         var report = lecture.FinalReport ?? throw new InvalidOperationException("먼저 보고서를 작성하세요.");
         await SaveAsync();
         var settings = CaptureSettings();
-        DocxTemplateMapping? map = null;
-        if (format == LectureNotes.Core.Export.DocumentFormat.Docx && templatePath is not null)
-        {
-            var mapStore = new DocxTemplateMapStore();
-            var hash = await Task.Run(() => DocxTemplateMap.ComputeHash(templatePath), token);
-            map = mapStore.Find(hash);
-            if (map is null && _credentials.Load() is { } key && !string.IsNullOrWhiteSpace(key))
-            {
-                Status = "DOCX 템플릿 구조 자동 분석 중…";
-                try
-                {
-                    var client = new OpenAIClient(_http, key, Aliases);
-                    map = await mapStore.GetOrAnalyzeAsync(hash, async cancellationToken =>
-                    {
-                        var (extractedHash, cells) = await Task.Run(() => DocxTemplateMap.Extract(templatePath), cancellationToken);
-                        if (extractedHash != hash)
-                            throw new InvalidDataException("분석 중에 템플릿이 변경되었습니다.");
-                        return await client.AnalyzeDocxTemplateAsync(cells, cancellationToken);
-                    }, token);
-                }
-                catch (Exception) when (!token.IsCancellationRequested)
-                {
-                    // Export can still identify value cells by their labels.
-                }
-            }
-        }
-
         var meeting = lecture.MeetingReportDraft;
         var seminar = lecture.SeminarReportDraft;
         if (format is LectureNotes.Core.Export.DocumentFormat.Docx or LectureNotes.Core.Export.DocumentFormat.Html)
@@ -404,8 +378,40 @@ public sealed partial class WorkspaceViewModel
             }
         }
 
+        DocxTemplateMapping? map = null;
+        DocxAiFillPlan? aiFillPlan = null;
+        if (format == LectureNotes.Core.Export.DocumentFormat.Docx && templatePath is not null)
+        {
+            var hash = await Task.Run(() => DocxTemplateMap.ComputeHash(templatePath), token);
+            if (!string.IsNullOrWhiteSpace(_credentials.Load()))
+            {
+                Status = "AI가 템플릿 양식에 맞춰 내용을 채우는 중…";
+                try
+                {
+                    var slots = await Task.Run(() => DocxSlotFill.Extract(templatePath), token);
+                    if (slots.Count > 0)
+                    {
+                        var metadata = DocumentExporter.GetDocxTemplateMetadata(report, meeting, seminar, settings);
+                        var slotsJson = JsonSerializer.Serialize(slots, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                        aiFillPlan = await Client().FillDocxTemplateAsync(slotsJson, report.Markdown, metadata, token);
+                        var currentHash = await Task.Run(() => DocxTemplateMap.ComputeHash(templatePath), token);
+                        if (!string.Equals(hash, currentHash, StringComparison.Ordinal))
+                            aiFillPlan = null;
+                    }
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    aiFillPlan = null;
+                }
+            }
+
+            if (aiFillPlan is null || (aiFillPlan.Replacements.Count == 0 &&
+                string.IsNullOrWhiteSpace(aiFillPlan.RichBodySlotId)))
+                map = new DocxTemplateMapStore().Find(hash);
+        }
+
         await Task.Run(() => DocumentExporter.ExportAsync(path, report, format, meeting,
-            seminar, templatePath, token, map, settings), token);
+            seminar, templatePath, token, map, settings, aiFillPlan), token);
         Status = $"내보내기 완료 · {Path.GetFileName(path)}";
         return report.Markdown;
     }

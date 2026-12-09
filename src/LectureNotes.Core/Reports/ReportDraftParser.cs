@@ -28,7 +28,7 @@ public static class ReportDraftParser
                 qa.Add(body);
             else if (normalized is "wrapup및추후팔로업" or "wrapup" or "마무리")
                 ParseWrapUp(body, wrapUp, tasks);
-            else if (normalized is "후속조치" or "할일목록")
+            else if (normalized is "후속조치" or "할일목록" or "실행과제" or "액션아이템")
                 AddTasks(body, tasks);
             else if (normalized is "정리" or "결론")
                 wrapUp.Add(body);
@@ -83,7 +83,7 @@ public static class ReportDraftParser
     {
         foreach (var (heading, body) in Parse(markdown, sectionLevel: 3).Sections)
         {
-            if (Normalize(heading) is "후속조치" or "할일목록")
+            if (Normalize(heading) is "후속조치" or "할일목록" or "실행과제" or "액션아이템")
                 AddTasks(body, tasks);
             else
                 wrapUp.Add(body);

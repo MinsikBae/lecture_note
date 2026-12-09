@@ -181,9 +181,11 @@ public sealed class DocxTemplateMapTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReplacesAllSampleActionItemsAndKeepsDetailsFormatting(bool hasFollowUps)
+    [InlineData(true, "할 일 목록")]
+    [InlineData(false, "할 일 목록")]
+    [InlineData(true, "실행 과제")]
+    [InlineData(false, "액션 아이템")]
+    public async Task ReplacesAllSampleActionItemsAndKeepsDetailsFormatting(bool hasFollowUps, string actionHeader)
     {
         using var temp = new TemporaryDirectory();
         var path = temp.FilePath("template.docx");
@@ -196,7 +198,7 @@ public sealed class DocxTemplateMapTests
         var oldTask = StyledCell("이전 할 일 1");
         oldTask.Append(new W.Paragraph(new W.Run(new W.Text("이전 추가 문단"))));
         CreateTemplate(path, new W.Table(
-            new W.TableRow(Cell("할 일 목록"), Cell("담당자"), Cell("기한")),
+            new W.TableRow(Cell(actionHeader), Cell("담당자"), Cell("기한")),
             new W.TableRow(firstNumber, oldTask, Cell("이전 담당 1"), Cell("이전 기한 1")),
             new W.TableRow(Cell("2"), Cell("이전 할 일 2"), Cell("이전 담당 2"), Cell("이전 기한 2")),
             new W.TableRow(Cell("3"), Cell("이전 할 일 3"), Cell("이전 담당 3"), Cell("이전 기한 3")),
@@ -218,7 +220,7 @@ public sealed class DocxTemplateMapTests
         Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document));
         var body = document.MainDocumentPart!.Document.Body!;
         var rows = Assert.Single(body.Elements<W.Table>()).Elements<W.TableRow>().ToArray();
-        Assert.Equal(new[] { "할 일 목록", "담당자", "기한" }, CellValues(rows[0]));
+        Assert.Equal(new[] { actionHeader, "담당자", "기한" }, CellValues(rows[0]));
         Assert.Equal(hasFollowUps ? 4 : 3, rows.Length);
         if (hasFollowUps)
         {
