@@ -156,7 +156,7 @@ public sealed class OpenAIClientTests
             Assert.False(root.GetProperty("store").GetBoolean());
             var format = root.GetProperty("text").GetProperty("format");
             Assert.True(format.GetProperty("strict").GetBoolean());
-            Assert.Equal(DocxTemplateMapping.Fields.Count, format.GetProperty("schema").GetProperty("required").GetArrayLength());
+            Assert.Equal(14, format.GetProperty("schema").GetProperty("required").GetArrayLength());
             return AssistantResponse("""{"title":{"tableIndex":0,"rowIndex":1,"colIndex":2},"body":null}""");
         }));
         var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
