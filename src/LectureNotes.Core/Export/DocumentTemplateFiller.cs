@@ -25,16 +25,19 @@ public static partial class DocumentExporter
     private static readonly Regex Placeholders = new(@"\{\{([^{}]+)\}\}");
 
     private static IReadOnlyList<OpenXmlElement> FillTemplate(MainDocumentPart part, Dictionary<string, string> fields,
-        DocxTemplateMapping? mapping, HashSet<string> filledFields, WordRenderer renderer)
+        IReadOnlyList<MeetingFollowUp> followUps, DocxTemplateMapping? mapping, HashSet<string> filledFields, WordRenderer renderer)
     {
+        // Mappings use the original template's row indices.
         var cells = DocxTemplateMap.EnumerateCells(part).ToDictionary(x => x.Target, x => x.Cell);
-        var occupied = new HashSet<W.TableCell>();
+        var actionItemCells = ReplaceActionItemRows(part, followUps, filledFields);
+        var occupied = new HashSet<W.TableCell>(actionItemCells);
         var bodyTargets = new List<OpenXmlElement>();
         foreach (var paragraph in DocxTemplateMap.Roots(part).SelectMany(root => root.Descendants<W.Paragraph>()).ToArray())
         {
             if (paragraph.Parent is null) continue;
             var cell = paragraph.Ancestors<W.TableCell>().FirstOrDefault();
-            if (cell is not null && !CanFillCell(cell, allowOverwriteExisting: true)) continue;
+            if (cell is not null && (actionItemCells.Contains(cell) ||
+                !CanFillCell(cell, allowOverwriteExisting: true))) continue;
             var text = DocxTemplateMap.ParagraphText(paragraph);
             var matches = Placeholders.Matches(text);
             if (cell is not null && paragraph == cell.GetFirstChild<W.Paragraph>() && matches.Count == 1 &&
@@ -91,39 +94,99 @@ public static partial class DocumentExporter
         }
     }
 
-    private static void ReplaceCellContent(W.TableCell cell, string field, string value, WordRenderer renderer)
+    private static HashSet<W.TableCell> ReplaceActionItemRows(MainDocumentPart part,
+        IReadOnlyList<MeetingFollowUp> followUps, HashSet<string> filledFields)
     {
-        var paragraphs = cell.Elements<W.Paragraph>().ToArray();
-        var paragraph = paragraphs.FirstOrDefault();
-        if (paragraph is null)
-            cell.Append(paragraph = new W.Paragraph());
-        var runProperties = paragraph.Descendants<W.RunProperties>().FirstOrDefault();
-        foreach (var extra in paragraphs.Skip(1))
-            extra.Remove();
-
-        if (!string.IsNullOrWhiteSpace(value) && field is ("summary" or "discussion" or "qa" or "followUps"))
+        var occupied = new HashSet<W.TableCell>();
+        var items = followUps.Where(item => !string.IsNullOrWhiteSpace(item.Task)).ToArray();
+        foreach (var table in DocxTemplateMap.Roots(part).SelectMany(root => root.Descendants<W.Table>()).ToArray())
         {
-            var blocks = renderer.Blocks(value, preserveSoftBreaks: true).ToArray();
-            if (blocks.Length > 0 && (blocks.Length > 1 || blocks[0].InnerText != value || blocks[0] is not W.Paragraph))
+            var rows = table.Descendants<W.TableRow>().Where(row => row.Ancestors<W.Table>().First() == table)
+                .Select(row => (Row: row, Cells: RowCells(row))).ToArray();
+            for (var index = 0; index < rows.Length; index++)
             {
-                if (runProperties is not null)
-                    foreach (var run in blocks.SelectMany(block => block.Descendants<W.Run>()))
+                var (header, headerCells) = rows[index];
+                if (!IsActionItemHeader(headerCells))
+                    continue;
+
+                var start = index + 1;
+                while (index + 1 < rows.Length)
+                {
+                    var (row, cells) = rows[index + 1];
+                    if (cells.Length == 0 || IsSectionLabel(CellLabel(cells[0])) ||
+                        IsActionItemHeader(cells) || HasProtectedContent(row))
+                        break;
+                    index++;
+                }
+                if (index < start)
+                    continue;
+
+                var templateRow = (W.TableRow)rows[start].Row.CloneNode(true);
+                foreach (var (row, cells) in rows[start..(index + 1)])
+                {
+                    occupied.UnionWith(cells);
+                    row.Remove();
+                }
+
+                occupied.UnionWith(headerCells);
+                OpenXmlElement anchor = header;
+                for (var itemIndex = 0; itemIndex < Math.Max(1, items.Length); itemIndex++)
+                {
+                    var newRow = (W.TableRow)templateRow.CloneNode(true);
+                    var cells = RowCells(newRow);
+                    string[] values = [];
+                    if (items.Length > 0)
                     {
-                        var properties = (W.RunProperties)runProperties.CloneNode(true);
-                        if (run.RunProperties?.Bold is not null)
-                            properties.Bold = new W.Bold();
-                        if (run.RunProperties?.Italic is not null)
-                            properties.Italic = new W.Italic();
-                        run.RunProperties = properties;
+                        var item = items[itemIndex];
+                        var number = (itemIndex + 1).ToString();
+                        values = cells.Length switch
+                        {
+                            >= 4 => [number, item.Task, item.Owner, item.DueDate],
+                            3 => [item.Task, item.Owner, item.DueDate],
+                            2 => [number, item.Task],
+                            _ => [item.Task]
+                        };
                     }
-                FillReportBody(cell, blocks);
-                return;
+                    for (var column = 0; column < cells.Length; column++)
+                        ReplaceCellText(cells[column], column < values.Length ? values[column] : "");
+                    anchor = anchor.InsertAfterSelf(newRow);
+                    occupied.UnionWith(cells);
+                }
+                filledFields.Add("followUps");
             }
         }
+        return occupied;
 
+        static W.TableCell[] RowCells(W.TableRow row) => row.Descendants<W.TableCell>()
+            .Where(cell => cell.Ancestors<W.TableRow>().First() == row).ToArray();
+
+        static bool IsActionItemHeader(W.TableCell[] cells)
+        {
+            var labels = cells.Select(CellLabel).ToArray();
+            return labels.Contains("할 일 목록") || (labels.Contains("후속 조치") &&
+                labels.Any(label => label is "담당자" or "기한"));
+        }
+    }
+
+    private static void ReplaceCellContent(W.TableCell cell, string field, string value, WordRenderer renderer)
+    {
+        if (field is "summary" or "discussion" or "qa" or "followUps")
+        {
+            FillReportBody(cell, renderer.Blocks(value, preserveSoftBreaks: true).ToArray());
+            return;
+        }
+
+        ReplaceCellText(cell, value, preserveRunProperties: true);
+    }
+
+    private static void ReplaceCellText(W.TableCell cell, string value, bool preserveRunProperties = false)
+    {
+        var paragraph = cell.GetFirstChild<W.Paragraph>() ?? cell.AppendChild(new W.Paragraph());
         var replacement = Run(string.IsNullOrWhiteSpace(value) ? "" : value, "18");
-        if (runProperties is not null)
+        if (preserveRunProperties && paragraph.Descendants<W.RunProperties>().FirstOrDefault() is { } runProperties)
             replacement.RunProperties = (W.RunProperties)runProperties.CloneNode(true);
+        foreach (var child in cell.ChildElements.Where(child => child is not W.TableCellProperties && child != paragraph).ToArray())
+            child.Remove();
         foreach (var child in paragraph.ChildElements.Where(child => child is not W.ParagraphProperties).ToArray())
             child.Remove();
         paragraph.Append(replacement);
@@ -160,15 +223,21 @@ public static partial class DocumentExporter
 
     private static string CellLabel(W.TableCell cell) => DocxTemplateMap.CellText(cell).TrimEnd(':', '：', ' ');
 
+    private static bool IsSectionLabel(string text) =>
+        Labels.ContainsKey(text) || text is "회의록" or "파트너링 미팅 보고서" or "교육 결과보고서";
+
+    private static bool HasProtectedContent(OpenXmlElement element) =>
+        element.Descendants<W.Table>().Any() || element.Descendants<W.Drawing>().Any() ||
+        element.Descendants<W.Picture>().Any() || element.Descendants<W.FieldChar>().Any() ||
+        element.Descendants<W.SimpleField>().Any();
+
     private static bool CanFillCell(W.TableCell cell, bool allowOverwriteExisting)
     {
-        if (!cell.ChildElements.All(child => child is W.TableCellProperties or W.Paragraph) ||
-            cell.Descendants<W.Table>().Any() || cell.Descendants<W.Drawing>().Any() || cell.Descendants<W.Picture>().Any() ||
-            cell.Descendants<W.FieldChar>().Any() || cell.Descendants<W.SimpleField>().Any())
+        if (!cell.ChildElements.All(child => child is W.TableCellProperties or W.Paragraph) || HasProtectedContent(cell))
             return false;
 
         var text = CellLabel(cell);
-        if (Labels.ContainsKey(text) || text is "회의록" or "파트너링 미팅 보고서" or "교육 결과보고서" or "No." or "담당자" or "기한")
+        if (IsSectionLabel(text) || text is "No." or "담당자" or "기한")
             return false;
 
         return allowOverwriteExisting || string.IsNullOrWhiteSpace(text) ||

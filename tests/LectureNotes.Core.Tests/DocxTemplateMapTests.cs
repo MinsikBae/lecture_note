@@ -124,6 +124,8 @@ public sealed class DocxTemplateMapTests
         var oldTitle = new W.TableCell(new W.Paragraph(
             new W.Run(new W.RunProperties(new W.Bold()), new W.Text("이전 주제"))));
         var oldDetails = Cell("이전 상세 첫 문단");
+        oldDetails.Descendants<W.Run>().Single().RunProperties =
+            new W.RunProperties(new W.Bold(), new W.Italic(), new W.FontSize { Val = "24" });
         oldDetails.Append(new W.Paragraph(new W.Run(new W.Text("이전 상세 둘째 문단"))));
         CreateTemplate(path, new W.Table(
             new W.TableRow(Cell("회의록")),
@@ -169,10 +171,110 @@ public sealed class DocxTemplateMapTests
         Assert.Contains("새 요약", rows[6].InnerText);
         Assert.Contains("본문 내용", rows[8].InnerText);
         Assert.Equal("페이지 번호", Assert.Single(rows[9].Descendants<W.SimpleField>()).InnerText);
-        Assert.Single(body.Descendants<W.Text>(), text => text.Text == "본문 내용");
+        var bodyRun = Assert.Single(body.Descendants<W.Run>(), run => run.InnerText == "본문 내용");
+        Assert.Null(bodyRun.RunProperties?.Bold);
+        Assert.Null(bodyRun.RunProperties?.Italic);
+        Assert.Equal("18", bodyRun.RunProperties?.FontSize?.Val?.Value);
         Assert.DoesNotContain("이전", body.InnerText);
         Assert.Empty(body.Elements<W.Paragraph>());
         Assert.All(body.Descendants<W.TableCell>(), cell => Assert.IsType<W.Paragraph>(cell.LastChild));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacesAllSampleActionItemsAndKeepsDetailsFormatting(bool hasFollowUps)
+    {
+        using var temp = new TemporaryDirectory();
+        var path = temp.FilePath("template.docx");
+        var output = temp.FilePath("report.docx");
+        var firstNumber = Cell("1");
+        firstNumber.TableCellProperties = new W.TableCellProperties(
+            new W.TableCellWidth { Width = "750", Type = W.TableWidthUnitValues.Dxa });
+        firstNumber.GetFirstChild<W.Paragraph>()!.ParagraphProperties =
+            new W.ParagraphProperties(new W.Justification { Val = W.JustificationValues.Center });
+        var oldTask = StyledCell("이전 할 일 1");
+        oldTask.Append(new W.Paragraph(new W.Run(new W.Text("이전 추가 문단"))));
+        CreateTemplate(path, new W.Table(
+            new W.TableRow(Cell("할 일 목록"), Cell("담당자"), Cell("기한")),
+            new W.TableRow(firstNumber, oldTask, Cell("이전 담당 1"), Cell("이전 기한 1")),
+            new W.TableRow(Cell("2"), Cell("이전 할 일 2"), Cell("이전 담당 2"), Cell("이전 기한 2")),
+            new W.TableRow(Cell("3"), Cell("이전 할 일 3"), Cell("이전 담당 3"), Cell("이전 기한 3")),
+            new W.TableRow(StyledCell("상세 진행 내용"), StyledCell("이전 상세 내용"))));
+        var mapping = new DocxTemplateMapping(DocxTemplateMap.ComputeHash(path),
+            new Dictionary<string, CellTarget> { ["body"] = new(0, 4, 1), ["followUps"] = new(0, 1, 1) },
+            DocxTemplateMapping.CurrentSchemaVersion);
+        var report = new FinalReport { Style = ReportStyle.Meeting, Markdown = "## 새 소제목\n\n- 일반 항목\n- **강조 항목**" };
+        await DocumentExporter.ExportAsync(output, report, LectureNotes.Core.Export.DocumentFormat.Docx,
+            meeting: new MeetingReportDraft
+            {
+                FollowUps = hasFollowUps
+                    ? [new(Guid.NewGuid(), "새 할 일 1", "새 담당 1", "12/10"),
+                        new(Guid.NewGuid(), "새 할 일 2", "새 담당 2", "12/11")]
+                    : []
+            }, templatePath: path, templateMap: hasFollowUps ? mapping : null);
+
+        using var document = WordprocessingDocument.Open(output, false);
+        Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document));
+        var body = document.MainDocumentPart!.Document.Body!;
+        var rows = Assert.Single(body.Elements<W.Table>()).Elements<W.TableRow>().ToArray();
+        Assert.Equal(new[] { "할 일 목록", "담당자", "기한" }, CellValues(rows[0]));
+        Assert.Equal(hasFollowUps ? 4 : 3, rows.Length);
+        if (hasFollowUps)
+        {
+            Assert.Equal(new[] { "1", "새 할 일 1", "새 담당 1", "12/10" }, CellValues(rows[1]));
+            Assert.Equal(new[] { "2", "새 할 일 2", "새 담당 2", "12/11" }, CellValues(rows[2]));
+        }
+        else
+            Assert.Equal(new[] { "", "", "", "" }, CellValues(rows[1]));
+
+        foreach (var row in rows[1..^1])
+        {
+            var cells = row.Elements<W.TableCell>().ToArray();
+            Assert.Equal("750", cells[0].TableCellProperties?.TableCellWidth?.Width?.Value);
+            Assert.Equal(W.JustificationValues.Center, cells[0].GetFirstChild<W.Paragraph>()!.ParagraphProperties?.Justification?.Val?.Value);
+            Assert.Single(cells[1].Elements<W.Paragraph>());
+            Assert.Empty(cells[1].Descendants<W.Bold>());
+        }
+        Assert.DoesNotContain("이전", body.InnerText);
+
+        var details = rows[^1].Elements<W.TableCell>().Last();
+        Assert.Equal("상세 진행 내용", rows[^1].Elements<W.TableCell>().First().InnerText);
+        var runs = details.Descendants<W.Run>().ToDictionary(run => run.InnerText);
+        Assert.Null(runs["일반 항목"].RunProperties?.Bold);
+        Assert.Equal("18", runs["일반 항목"].RunProperties?.FontSize?.Val?.Value);
+        Assert.Equal("맑은 고딕", runs["일반 항목"].RunProperties?.RunFonts?.EastAsia?.Value);
+        Assert.NotNull(runs["새 소제목"].RunProperties?.Bold);
+        Assert.NotNull(runs["강조 항목"].RunProperties?.Bold);
+
+        static W.TableCell StyledCell(string text) => new(new W.Paragraph(
+            new W.Run(new W.RunProperties(new W.Bold(), new W.FontSize { Val = "24" }), new W.Text(text))));
+        static string[] CellValues(W.TableRow row) => row.Elements<W.TableCell>().Select(cell => cell.InnerText).ToArray();
+    }
+
+    [Fact]
+    public async Task UsesMarkdownFollowUpsInThreeColumnRowsAndStopsAtWordFields()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = temp.FilePath("template.docx");
+        var output = temp.FilePath("report.docx");
+        CreateTemplate(path, new W.Table(
+            new W.TableRow(Cell("후속 조치:"), Cell("담당자"), Cell("기한")),
+            new W.TableRow(Cell("이전 할 일"), Cell("이전 담당"), Cell("이전 기한")),
+            new W.TableRow(new W.TableCell(new W.Paragraph(
+                new W.SimpleField(new W.Run(new W.Text("페이지 번호"))) { Instruction = "PAGE" }))),
+            new W.TableRow(Cell("상세 진행 내용"), Cell("이전 상세"))));
+
+        await DocumentExporter.ExportAsync(output, Report with { Markdown = "# 검토 회의\n\n## 후속 조치\n\n- 마크다운 할 일" },
+            LectureNotes.Core.Export.DocumentFormat.Docx, meeting: new MeetingReportDraft(), templatePath: path);
+
+        using var document = WordprocessingDocument.Open(output, false);
+        Assert.Empty(new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document));
+        var table = Assert.Single(document.MainDocumentPart!.Document.Body!.Elements<W.Table>());
+        var rows = table.Elements<W.TableRow>().ToArray();
+        Assert.Equal(new[] { "마크다운 할 일", "", "" }, rows[1].Elements<W.TableCell>().Select(cell => cell.InnerText).ToArray());
+        Assert.Equal("페이지 번호", Assert.Single(rows[2].Descendants<W.SimpleField>()).InnerText);
+        Assert.DoesNotContain("이전", table.InnerText);
     }
 
     [Fact]

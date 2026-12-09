@@ -19,6 +19,7 @@ internal static class MarkdownPreview
         var document = new FlowDocument
         {
             PagePadding = compact ? new Thickness(0) : new Thickness(16, 10, 16, 10),
+            FontFamily = new FontFamily("Malgun Gothic, Segoe UI"),
             FontSize = compact ? 14 : 15, LineHeight = compact ? 21 : 24,
             Foreground = new SolidColorBrush(Color.FromRgb(23, 36, 58))
         };

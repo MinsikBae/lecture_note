@@ -28,11 +28,14 @@ public static partial class DocumentExporter
             ? ReportMarkdownRenderer.Render(seminar ?? new())
             : ReportMarkdownRenderer.Render(meeting ?? new());
         settings ??= new();
+        var parsedMeeting = ReportDraftParser.ParseMeeting(markdown);
         if (isSeminar)
             seminar ??= ReportDraftParser.ParseSeminar(markdown);
         else
-            meeting ??= ReportDraftParser.ParseMeeting(markdown);
-        var fields = ExportFields(report, isSeminar ? null : meeting, isSeminar ? seminar : null, settings, markdown);
+            meeting ??= parsedMeeting;
+        var followUps = meeting is { FollowUps.Count: > 0 } ? meeting.FollowUps : parsedMeeting.FollowUps;
+        var fields = ExportFields(report, isSeminar ? null : meeting, isSeminar ? seminar : null, settings,
+            parsedMeeting.Topic, followUps);
         var metadata = isSeminar
             ? SeminarFields(seminar!, fields)
             : Fields(("주제", fields["title"]), ("일시", fields["dateTime"]), ("장소", fields["location"]),
@@ -72,13 +75,13 @@ public static partial class DocumentExporter
                 var reportBlocks = renderer.Blocks(markdown).ToArray();
                 if (templatePath is null && !isSeminar)
                 {
-                    var parsed = ReportDraftParser.ParseMeeting(markdown);
-                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsed, renderer, reportBlocks)]);
+                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, reportBlocks)]);
                 }
                 else
                 {
                     var filledFields = new HashSet<string>(StringComparer.Ordinal);
-                    IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] : FillTemplate(part, fields, templateMap, filledFields, renderer);
+                    IReadOnlyList<OpenXmlElement> bodyTargets = templatePath is null ? [] :
+                        FillTemplate(part, fields, followUps, templateMap, filledFields, renderer);
                     if (bodyTargets.Count > 0)
                     {
                         foreach (var target in bodyTargets)
@@ -154,7 +157,7 @@ public static partial class DocumentExporter
     };
 
     private static Dictionary<string, string> ExportFields(FinalReport report, MeetingReportDraft? meeting,
-        SeminarReportDraft? seminar, AppSettings settings, string markdown)
+        SeminarReportDraft? seminar, AppSettings settings, string parsedTopic, IReadOnlyList<MeetingFollowUp> followUps)
     {
         var participants = meeting?.ParticipantMetadata;
         var attendees = seminar?.Attendees ?? ReportMarkdownRenderer.MeetingAttendees(meeting);
@@ -162,7 +165,7 @@ public static partial class DocumentExporter
         var reviewer = FirstValue(seminar?.Reviewer, meeting?.Reviewer, settings.DefaultReviewer);
         return new(StringComparer.Ordinal)
         {
-            ["title"] = FirstValue(seminar?.TrainingName, meeting?.Topic, ReportDraftParser.ParseMeeting(markdown).Topic),
+            ["title"] = FirstValue(seminar?.TrainingName, meeting?.Topic, parsedTopic),
             ["dateTime"] = FirstValue(seminar?.DateTime, seminar is null ? meeting?.DateTime :
                 string.Join(" ", new[] { seminar.TrainingDate, seminar.TrainingTime }.Where(x => !string.IsNullOrWhiteSpace(x)))),
             ["location"] = FirstValue(seminar?.Location, meeting?.Location),
@@ -175,7 +178,7 @@ public static partial class DocumentExporter
             ["summary"] = FirstValue(seminar?.Summary, seminar?.Overview, meeting?.Summary),
             ["discussion"] = FirstValue(seminar?.Sessions, meeting?.Discussion),
             ["qa"] = FirstValue(seminar?.Qa, meeting?.Qa),
-            ["followUps"] = string.Join("\n", (meeting?.FollowUps ?? []).Select(item => string.Join(" · ",
+            ["followUps"] = string.Join("\n", followUps.Where(item => !string.IsNullOrWhiteSpace(item.Task)).Select(item => string.Join(" · ",
                 new[] { item.Task, item.Owner, item.DueDate }.Where(x => !string.IsNullOrWhiteSpace(x)))))
         };
     }
