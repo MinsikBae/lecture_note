@@ -93,13 +93,14 @@ public sealed class DocxTemplateMapStore
     public DocxTemplateMapping? Find(string hash) => Load().GetValueOrDefault(hash);
 
     public async Task<DocxTemplateMapping> GetOrAnalyzeAsync(string hash,
-        Func<CancellationToken, Task<IReadOnlyDictionary<string, CellTarget>>> analyze, CancellationToken cancellationToken)
+        Func<CancellationToken, Task<IReadOnlyDictionary<string, CellTarget>>> analyze, CancellationToken cancellationToken,
+        bool refresh = false)
     {
         await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var mappings = Load();
-            if (mappings.TryGetValue(hash, out var existing)) return existing;
+            if (!refresh && mappings.TryGetValue(hash, out var existing)) return existing;
             var mapping = new DocxTemplateMapping(hash, await analyze(cancellationToken).ConfigureAwait(false));
             mappings[hash] = mapping;
             await AtomicFile.WriteJsonAsync(_path, mappings, cancellationToken).ConfigureAwait(false);

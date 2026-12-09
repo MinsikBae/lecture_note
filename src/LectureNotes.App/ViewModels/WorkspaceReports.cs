@@ -276,25 +276,38 @@ public sealed partial class WorkspaceViewModel
         Status = "보고서 편집 내용을 초기화했습니다.";
     }
 
-    public async Task<string> ExportAsync(string path, LectureNotes.Core.Export.DocumentFormat format, CancellationToken token)
+    public DocxTemplateLibraryStore TemplateLibrary { get; } = new();
+
+    public DocxTemplateCategory ExportTemplateCategory =>
+        DocxTemplateCategories.FromReportStyle(Lecture?.FinalReport?.Style ?? ReportType);
+
+    private async Task MigrateLegacyTemplatesAsync()
+    {
+        var settings = _settings;
+        if (settings is { MeetingTemplate: null, PartneringTemplate: null, SeminarTemplate: null }) return;
+
+        await TemplateLibrary.MigrateLegacyPathAsync(DocxTemplateCategory.Meeting, settings.MeetingTemplate);
+        await TemplateLibrary.MigrateLegacyPathAsync(DocxTemplateCategory.Partnering, settings.PartneringTemplate);
+        await TemplateLibrary.MigrateLegacyPathAsync(DocxTemplateCategory.Seminar, settings.SeminarTemplate);
+        var updated = CurrentSettings with { MeetingTemplate = null, PartneringTemplate = null, SeminarTemplate = null };
+        _settingsStore.Save(updated);
+        _settings = updated;
+    }
+
+    public async Task<string> ExportAsync(string path, LectureNotes.Core.Export.DocumentFormat format,
+        CancellationToken token, string? templatePath = null)
     {
         var lecture = Snapshot();
         var report = lecture.FinalReport ?? throw new InvalidOperationException("먼저 보고서를 작성하세요.");
-        var template = report.Style switch
-        {
-            ReportStyle.Partnering => _settings.PartneringTemplate,
-            ReportStyle.SeminarBrief or ReportStyle.SeminarFull => _settings.SeminarTemplate,
-            _ => _settings.MeetingTemplate
-        };
         await SaveAsync();
         var settings = CaptureSettings();
         await Task.Run(() =>
         {
-            var map = format == LectureNotes.Core.Export.DocumentFormat.Docx && template is not null
-                ? new DocxTemplateMapStore().Find(DocxTemplateMap.ComputeHash(template))
+            var map = format == LectureNotes.Core.Export.DocumentFormat.Docx && templatePath is not null
+                ? new DocxTemplateMapStore().Find(DocxTemplateMap.ComputeHash(templatePath))
                 : null;
             return DocumentExporter.ExportAsync(path, report, format, lecture.MeetingReportDraft,
-                lecture.SeminarReportDraft, template, token, map, settings);
+                lecture.SeminarReportDraft, templatePath, token, map, settings);
         }, token);
         Status = $"내보내기 완료 · {Path.GetFileName(path)}";
         return report.Markdown;

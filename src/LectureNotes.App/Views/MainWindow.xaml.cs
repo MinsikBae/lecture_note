@@ -202,6 +202,20 @@ public partial class MainWindow : Window
             }
 
             var format = Enum.Parse<LectureNotes.Core.Export.DocumentFormat>((string)((Button)sender).Tag);
+            string? templatePath = null;
+            if (format == LectureNotes.Core.Export.DocumentFormat.Docx)
+            {
+                var category = _workspace.ExportTemplateCategory;
+                var library = _workspace.TemplateLibrary;
+                if (library.HasCustomTemplates(category))
+                {
+                    var picker = new TemplatePickerDialog(library, category) { Owner = this };
+                    if (picker.ShowDialog() != true || picker.SelectedTemplate is not { } selection) return;
+                    if (picker.SetAsDefault) library.SetDefault(category, selection.Id);
+                    templatePath = selection.StoredPath;
+                }
+            }
+
             var extension = format switch
             {
                 LectureNotes.Core.Export.DocumentFormat.Docx => ".docx",
@@ -217,7 +231,7 @@ public partial class MainWindow : Window
             };
             if (dialog.ShowDialog(this) != true) return;
 
-            var markdown = await _workspace.ExportAsync(dialog.FileName, format, token);
+            var markdown = await _workspace.ExportAsync(dialog.FileName, format, token, templatePath);
             if (format == LectureNotes.Core.Export.DocumentFormat.Markdown)
                 CopyMarkdown(markdown, saved: true);
         });

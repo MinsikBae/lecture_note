@@ -1,6 +1,7 @@
 <Window x:Class="LectureNotes.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:export="clr-namespace:LectureNotes.Core.Export;assembly=LectureNotes.Core"
         Icon="pack://application:,,,/Assets/AppIcon.png" Title="설정" Width="700" Height="720" MinWidth="530" MinHeight="500"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <DockPanel Margin="17">
@@ -52,28 +53,26 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Text="DOCX 템플릿 (선택)" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
-                        <TextBlock x:Name="TemplateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                        <TextBlock Text="회의록" Style="{StaticResource Caption}"/>
-                        <DockPanel Margin="0,0,0,6">
-                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="MeetingTemplate" Margin="6,0,0,0"/>
-                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="MeetingTemplate" Margin="6,0,0,0"
-                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
-                            <TextBox x:Name="MeetingTemplate" AutomationProperties.Name="회의록 템플릿 경로"/>
-                        </DockPanel>
-                        <TextBlock Text="파트너링" Style="{StaticResource Caption}"/>
-                        <DockPanel Margin="0,0,0,6">
-                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="PartneringTemplate" Margin="6,0,0,0"/>
-                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="PartneringTemplate" Margin="6,0,0,0"
-                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
-                            <TextBox x:Name="PartneringTemplate" AutomationProperties.Name="파트너링 템플릿 경로"/>
-                        </DockPanel>
-                        <TextBlock Text="세미나" Style="{StaticResource Caption}"/>
-                        <DockPanel Margin="0,0,0,6">
-                            <Button DockPanel.Dock="Right" Content="파일 선택" Click="PickTemplate" Tag="SeminarTemplate" Margin="6,0,0,0"/>
-                            <Button DockPanel.Dock="Right" Content="AI 분석" Click="AnalyzeTemplate" Tag="SeminarTemplate" Margin="6,0,0,0"
-                                    ToolTip="템플릿의 표 구조와 셀 텍스트를 OpenAI로 전송해 입력 위치를 찾습니다."/>
-                            <TextBox x:Name="SeminarTemplate" AutomationProperties.Name="세미나 템플릿 경로"/>
-                        </DockPanel>
+                        <ComboBox x:Name="TemplateCategory" AutomationProperties.Name="템플릿 유형"
+                                  SelectionChanged="ChangeTemplateCategory" Width="155" HorizontalAlignment="Left">
+                            <ComboBoxItem Content="회의록" Tag="{x:Static export:DocxTemplateCategory.Meeting}"/>
+                            <ComboBoxItem Content="파트너링" Tag="{x:Static export:DocxTemplateCategory.Partnering}"/>
+                            <ComboBoxItem Content="세미나" Tag="{x:Static export:DocxTemplateCategory.Seminar}"/>
+                        </ComboBox>
+                        <ListBox x:Name="Templates" AutomationProperties.Name="DOCX 템플릿"
+                                 ItemTemplate="{StaticResource DocxTemplateRow}" SelectionChanged="SelectTemplate"
+                                 MinHeight="82" MaxHeight="196" Margin="0,8,0,8" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                        <WrapPanel>
+                            <Button x:Name="AddTemplateButton" Content="+ 템플릿 추가" Click="PickTemplate" Margin="0,0,6,4"
+                                    ToolTip="API 키가 있으면 템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 분석합니다."/>
+                            <Button x:Name="DefaultTemplateButton" Content="기본값으로 설정" Click="SetDefaultTemplate" Margin="0,0,6,4"/>
+                            <Button x:Name="AnalyzeTemplateButton" Content="AI 분석" Click="AnalyzeTemplate" Margin="0,0,6,4"
+                                    ToolTip="템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 다시 분석합니다."/>
+                            <Button x:Name="RemoveTemplateButton" Content="삭제" Click="RemoveTemplate"
+                                    Foreground="{StaticResource Danger}" Margin="0,0,0,4"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="TemplateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
             </StackPanel>

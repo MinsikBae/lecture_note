@@ -130,6 +130,12 @@ public sealed class DocxTemplateMapTests
         var second = new DocxTemplateMapStore(path).GetOrAnalyzeAsync(hash, Analyze, CancellationToken.None);
         await Task.WhenAll(first, second);
         Assert.Equal(1, calls);
+        var store = new DocxTemplateMapStore(path);
+        Assert.Equal(expected, store.Find(hash)!.Cells["author"]);
+
+        expected = new CellTarget(1, 2, 3);
+        await store.GetOrAnalyzeAsync(hash, Analyze, CancellationToken.None, refresh: true);
+        Assert.Equal(2, calls);
         Assert.Equal(expected, new DocxTemplateMapStore(path).Find(hash)!.Cells["author"]);
     }
 

@@ -121,6 +121,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     {
         try { ApplySettings(_settingsStore.Load(), persist: false); }
         catch (Exception error) { SetError("설정을 불러올 수 없습니다", error); }
+        try { await MigrateLegacyTemplatesAsync(); }
+        catch (Exception error) { SetError("이전 DOCX 템플릿을 가져올 수 없습니다", error); }
         try { await Aliases.LoadAsync(); }
         catch (Exception error) { SetError("치환 사전을 불러올 수 없습니다", error); }
         try
