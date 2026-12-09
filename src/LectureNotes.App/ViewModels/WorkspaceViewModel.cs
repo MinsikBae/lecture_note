@@ -121,17 +121,58 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     {
         try { ApplySettings(_settingsStore.Load(), persist: false); }
         catch (Exception error) { SetError("설정을 불러올 수 없습니다", error); }
+        await ReloadWorkspaceAsync();
+    }
+
+    private async Task ReloadWorkspaceAsync(bool continueOnError = true)
+    {
         try { await MigrateLegacyTemplatesAsync(); }
-        catch (Exception error) { SetError("이전 DOCX 템플릿을 가져올 수 없습니다", error); }
+        catch (Exception error) when (continueOnError) { SetError("이전 DOCX 템플릿을 가져올 수 없습니다", error); }
         try { await Aliases.LoadAsync(); }
-        catch (Exception error) { SetError("치환 사전을 불러올 수 없습니다", error); }
+        catch (Exception error) when (continueOnError) { SetError("치환 사전을 불러올 수 없습니다", error); }
         try
         {
-            foreach (var lecture in await _archive.ListAsync())
-                _sessions.Add(new(lecture));
-            SetLecture(_sessions.FirstOrDefault()?.Lecture);
+            var lectures = await _archive.ListAsync();
+            _loading = true;
+            try
+            {
+                _sessions.Clear();
+                foreach (var lecture in lectures) _sessions.Add(new(lecture));
+                SetLecture(_sessions.FirstOrDefault()?.Lecture);
+            }
+            finally { _loading = false; }
         }
-        catch (Exception error) { SetError("기록을 불러올 수 없습니다", error); }
+        catch (Exception error) when (continueOnError) { SetError("기록을 불러올 수 없습니다", error); }
+    }
+
+    public async Task<BackupSummary> ExportBackupAsync(string destination, string appVersion, CancellationToken ct)
+    {
+        IsBusy = true;
+        try
+        {
+            await SaveAsync();
+            return await _archive.ExportBackupAsync(destination, appVersion, ct);
+        }
+        finally { IsBusy = false; }
+    }
+
+    public async Task<BackupSummary> RestoreBackupAsync(string source, CancellationToken ct)
+    {
+        IsBusy = true;
+        try
+        {
+            await SaveAsync();
+            _playback.CloseFile();
+            UpdatePlayback();
+            var storage = _settings.Core.StorageFolder;
+            var summary = await _archive.RestoreBackupAsync(source, ct);
+            var restored = _settingsStore.Load();
+            // Restored files live in the destination workspace, including across Windows accounts.
+            ApplySettings(restored with { Core = restored.Core with { StorageFolder = storage } });
+            await ReloadWorkspaceAsync(continueOnError: false);
+            return summary;
+        }
+        finally { IsBusy = false; }
     }
 
     public void ApplySettings(DesktopSettings value, bool persist = true)

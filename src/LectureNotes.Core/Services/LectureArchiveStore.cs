@@ -50,6 +50,63 @@ public sealed class LectureArchiveStore(string? indexRoot = null, string? docume
         return safe;
     }
 
+    public async Task<BackupSummary> ExportBackupAsync(string destinationZipPath, string appVersion, CancellationToken ct)
+    {
+        await WriteGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await WorkspaceBackupService.ExportZipAsync(
+                destinationZipPath, _documentsRoot, _indexRoot, appVersion, DeletedSessionIds(), ct).ConfigureAwait(false);
+        }
+        finally { WriteGate.Release(); }
+    }
+
+    private HashSet<Guid> DeletedSessionIds()
+    {
+        var ids = new HashSet<Guid>();
+        if (!Directory.Exists(Deleted)) return ids;
+        foreach (var path in Directory.EnumerateFiles(Deleted, "*.json"))
+        {
+            var name = Path.GetFileName(path);
+            if (name.Length > 36 && name[36] == '-' && Guid.TryParseExact(name.AsSpan(0, 36), "D", out var id))
+                ids.Add(id);
+        }
+        return ids;
+    }
+
+    public async Task<BackupSummary> RestoreBackupAsync(string sourceZipPath, CancellationToken ct)
+    {
+        await WriteGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var deleted = DeletedSessionIds();
+            var (summary, sessionFiles, sourceDeleted) = await WorkspaceBackupService.RestoreFilesAsync(
+                sourceZipPath, _documentsRoot, _indexRoot, ct, readDeletedSessions: true).ConfigureAwait(false);
+            foreach (var path in sessionFiles)
+            {
+                // Once files are committed, keep the index consistent even if the dialog closes.
+                var lecture = await ReadAsync(path).ConfigureAwait(false);
+                if (deleted.Contains(lecture.Id)) continue;
+                var indexPath = IndexPath(lecture.Id);
+                if (sourceDeleted.Contains(lecture.Id))
+                {
+                    if (!File.Exists(indexPath))
+                    {
+                        var marker = Path.Combine(Deleted, $"{lecture.Id:D}-{Guid.NewGuid():D}.json");
+                        await AtomicFile.WriteJsonAsync(marker, lecture, CancellationToken.None).ConfigureAwait(false);
+                        deleted.Add(lecture.Id);
+                    }
+                    continue;
+                }
+
+                await AtomicFile.WriteJsonAsync(indexPath, lecture, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return summary;
+        }
+        finally { WriteGate.Release(); }
+    }
+
     public async Task<SavedLecture> SaveAsync(SavedLecture lecture, CancellationToken cancellationToken = default)
     {
         await WriteGate.WaitAsync(cancellationToken).ConfigureAwait(false);

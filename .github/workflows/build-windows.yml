@@ -37,12 +37,20 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Publish self-contained executable
-        run: >-
-          dotnet publish src/LectureNotes.App/LectureNotes.App.csproj
-          --configuration Release --runtime ${{ matrix.rid }} --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:PublishTrimmed=false -p:DebugType=None
-          --output publish
+        shell: pwsh
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          $versionArgs = @()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*') {
+            $ver = ($env:GITHUB_REF_NAME.Substring(1) -split '[-+]', 2)[0]
+            if (($ver -split '\.').Count -eq 2) { $ver += '.0' }
+            $versionArgs = @("-p:Version=$ver", "-p:InformationalVersion=$env:GITHUB_REF_NAME", "-p:IncludeSourceRevisionInInformationalVersion=false")
+          }
+          dotnet publish src/LectureNotes.App/LectureNotes.App.csproj `
+            --configuration Release --runtime $env:RID --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:PublishTrimmed=false -p:DebugType=None --output publish @versionArgs
       - name: Package executable and portable ZIP
         shell: pwsh
         env:

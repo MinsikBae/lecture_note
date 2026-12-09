@@ -4,78 +4,172 @@
         xmlns:export="clr-namespace:LectureNotes.Core.Export;assembly=LectureNotes.Core"
         Icon="pack://application:,,,/Assets/AppIcon.png" Title="설정" Width="700" Height="720" MinWidth="530" MinHeight="500"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style x:Key="SettingsTab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Surface" CornerRadius="14" Background="Transparent" Padding="14,8" Margin="2">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#F5F6F8"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource Canvas}"/>
+                                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource AccentSurface}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <DockPanel Margin="17">
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <Button x:Name="SaveSettingsButton" DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings" Style="{StaticResource Primary}" IsDefault="True"/>
-            <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,8,0"/>
-        </DockPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+        <Border DockPanel.Dock="Bottom" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0">
+            <DockPanel>
+                <Button x:Name="SaveSettingsButton" DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings"
+                        Style="{StaticResource Primary}" IsDefault="True" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Left" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <TextBlock><Run Text="Developed by "/><Hyperlink NavigateUri="mailto:chemdivv@gmail.com" RequestNavigate="OpenDeveloperMail" Foreground="{StaticResource LinkBlue}">chembae</Hyperlink></TextBlock>
+                    <TextBlock Text="chemdivv@gmail.com" Style="{StaticResource Caption}"/>
+                </StackPanel>
+                <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                           Margin="0,0,8,0" TextAlignment="Right"/>
+            </DockPanel>
+        </Border>
+        <TabControl SelectedIndex="0">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="#ECEEF2" CornerRadius="17" Padding="2" HorizontalAlignment="Left">
+                            <TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once"/>
+                        </Border>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
+                    </DockPanel>
+                </ControlTemplate>
+            </TabControl.Template>
+            <TabItem Header="일반" Style="{StaticResource SettingsTab}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
                     <StackPanel>
-                        <TextBlock Text="OpenAI API 키" Style="{StaticResource Heading}"/>
-                        <Grid Margin="0,9,0,7">
-                            <PasswordBox x:Name="Secret" AutomationProperties.Name="OpenAI API 키"/>
-                            <TextBox x:Name="VisibleSecret" Visibility="Collapsed" AutomationProperties.Name="OpenAI API 키"/>
-                        </Grid>
-                        <WrapPanel>
-                            <Button x:Name="RevealButton" Content="표시" Click="Reveal" Margin="0,0,6,0"/>
-                            <Button Content="API 키 저장" Click="SaveCredential" Margin="0,0,6,0"/>
-                            <Button x:Name="TestButton" Content="연결 테스트" Click="TestConnection" Margin="0,0,6,0"/>
-                            <Button Content="삭제" Click="DeleteCredential" Foreground="{StaticResource Danger}"/>
-                        </WrapPanel>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                            <StackPanel>
+                                <TextBlock Text="OpenAI API 키" Style="{StaticResource Heading}"/>
+                                <Grid Margin="0,9,0,7">
+                                    <PasswordBox x:Name="Secret" AutomationProperties.Name="OpenAI API 키"/>
+                                    <TextBox x:Name="VisibleSecret" Visibility="Collapsed" AutomationProperties.Name="OpenAI API 키"/>
+                                </Grid>
+                                <WrapPanel>
+                                    <Button x:Name="RevealButton" Content="표시" Click="Reveal" Margin="0,0,6,0"/>
+                                    <Button Content="API 키 저장" Click="SaveCredential" Margin="0,0,6,0"/>
+                                    <Button x:Name="TestButton" Content="연결 테스트" Click="TestConnection" Margin="0,0,6,0"/>
+                                    <Button Content="삭제" Click="DeleteCredential" Foreground="{StaticResource Danger}"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                            <StackPanel>
+                                <TextBlock Text="녹음 및 저장" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="AutoPause" Content="5분간 무음이면 녹음 일시정지" Margin="0,4,0,9"/>
+                                <TextBlock Text="무음 임계값 (0–1)" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="SilenceThreshold" Width="110" HorizontalAlignment="Left" Margin="0,4,0,12" AutomationProperties.Name="무음 임계값"/>
+                                <TextBlock Text="기록 저장 폴더" Style="{StaticResource Caption}"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="폴더 선택" Click="PickFolder" Margin="6,0,0,0"/>
+                                    <TextBox x:Name="StorageFolder" AutomationProperties.Name="기록 저장 폴더"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="문서 · 템플릿" Style="{StaticResource SettingsTab}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
                     <StackPanel>
-                        <TextBlock Text="녹음 및 저장" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
-                        <CheckBox x:Name="AutoPause" Content="5분간 무음이면 녹음 일시정지" Margin="0,4,0,9"/>
-                        <TextBlock Text="무음 임계값 (0–1)" Style="{StaticResource Caption}"/>
-                        <TextBox x:Name="SilenceThreshold" Width="110" HorizontalAlignment="Left" Margin="0,4,0,12" AutomationProperties.Name="무음 임계값"/>
-                        <TextBlock Text="기록 저장 폴더" Style="{StaticResource Caption}"/>
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="폴더 선택" Click="PickFolder" Margin="6,0,0,0"/>
-                            <TextBox x:Name="StorageFolder" AutomationProperties.Name="기록 저장 폴더"/>
-                        </DockPanel>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                            <StackPanel>
+                                <TextBlock Text="기본 문서 정보" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                                <TextBlock Text="우리 회사" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="DefaultCompany" Margin="0,4,0,8" AutomationProperties.Name="우리 회사"/>
+                                <TextBlock Text="기본 작성자" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="DefaultAuthor" Margin="0,4,0,8" AutomationProperties.Name="기본 작성자"/>
+                                <TextBlock Text="기본 검토자" Style="{StaticResource Caption}"/>
+                                <TextBox x:Name="DefaultReviewer" Margin="0,4,0,8" AutomationProperties.Name="기본 검토자"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="DOCX 템플릿 (선택)" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
+                                <ComboBox x:Name="TemplateCategory" AutomationProperties.Name="템플릿 유형"
+                                          SelectionChanged="ChangeTemplateCategory" Width="155" HorizontalAlignment="Left">
+                                    <ComboBoxItem Content="회의록" Tag="{x:Static export:DocxTemplateCategory.Meeting}"/>
+                                    <ComboBoxItem Content="파트너링" Tag="{x:Static export:DocxTemplateCategory.Partnering}"/>
+                                    <ComboBoxItem Content="세미나" Tag="{x:Static export:DocxTemplateCategory.Seminar}"/>
+                                </ComboBox>
+                                <ListBox x:Name="Templates" AutomationProperties.Name="DOCX 템플릿"
+                                         ItemTemplate="{StaticResource DocxTemplateRow}" SelectionChanged="SelectTemplate"
+                                         MinHeight="82" MaxHeight="196" Margin="0,8,0,8" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                                <WrapPanel>
+                                    <Button x:Name="AddTemplateButton" Content="+ 템플릿 추가" Click="PickTemplate" Margin="0,0,6,4"
+                                            ToolTip="API 키가 있으면 템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 분석합니다."/>
+                                    <Button x:Name="DefaultTemplateButton" Content="기본값으로 설정" Click="SetDefaultTemplate" Margin="0,0,6,4"/>
+                                    <Button x:Name="AnalyzeTemplateButton" Content="AI 분석" Click="AnalyzeTemplate" Margin="0,0,6,4"
+                                            ToolTip="템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 다시 분석합니다."/>
+                                    <Button x:Name="RemoveTemplateButton" Content="삭제" Click="RemoveTemplate"
+                                            Foreground="{StaticResource Danger}" Margin="0,0,0,4"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="TemplateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="백업 · 업데이트" Style="{StaticResource SettingsTab}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
                     <StackPanel>
-                        <TextBlock Text="기본 문서 정보" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
-                        <TextBlock Text="우리 회사" Style="{StaticResource Caption}"/>
-                        <TextBox x:Name="DefaultCompany" Margin="0,4,0,8" AutomationProperties.Name="우리 회사"/>
-                        <TextBlock Text="기본 작성자" Style="{StaticResource Caption}"/>
-                        <TextBox x:Name="DefaultAuthor" Margin="0,4,0,8" AutomationProperties.Name="기본 작성자"/>
-                        <TextBlock Text="기본 검토자" Style="{StaticResource Caption}"/>
-                        <TextBox x:Name="DefaultReviewer" Margin="0,4,0,8" AutomationProperties.Name="기본 검토자"/>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,9">
+                            <StackPanel>
+                                <TextBlock Text="데이터 백업" Style="{StaticResource Heading}"/>
+                                <TextBlock Text="모든 녹음 기록, 전사·보고서, 치환 사전, DOCX 템플릿을 하나의 ZIP 파일로 저장합니다. (보안상 API 키는 제외)"
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="ExportBackupButton" Content="전체 데이터 ZIP 백업" Click="ExportBackup"
+                                            Style="{StaticResource Primary}" Margin="0,0,6,4"/>
+                                    <Button x:Name="RestoreBackupButton" Content="백업에서 복원" Click="RestoreBackup" Margin="0,0,0,4"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="BackupFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="버전 및 업데이트" Style="{StaticResource Heading}"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock Text="현재 버전" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <Border Style="{StaticResource Pill}">
+                                        <TextBlock x:Name="CurrentVersionBadge" Text="v1.1.0" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="GitHub 릴리스에서 최신 버전을 확인하고 원클릭으로 업데이트합니다."
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="CheckUpdateButton" Content="업데이트 확인" Click="CheckUpdate" Margin="0,0,6,4"/>
+                                    <Button x:Name="InstallUpdateButton" Content="업데이트 설치" Click="InstallUpdate"
+                                            Visibility="Collapsed" Style="{StaticResource Primary}" Margin="0,0,0,4"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="UpdateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <TextBlock Text="DOCX 템플릿 (선택)" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
-                        <ComboBox x:Name="TemplateCategory" AutomationProperties.Name="템플릿 유형"
-                                  SelectionChanged="ChangeTemplateCategory" Width="155" HorizontalAlignment="Left">
-                            <ComboBoxItem Content="회의록" Tag="{x:Static export:DocxTemplateCategory.Meeting}"/>
-                            <ComboBoxItem Content="파트너링" Tag="{x:Static export:DocxTemplateCategory.Partnering}"/>
-                            <ComboBoxItem Content="세미나" Tag="{x:Static export:DocxTemplateCategory.Seminar}"/>
-                        </ComboBox>
-                        <ListBox x:Name="Templates" AutomationProperties.Name="DOCX 템플릿"
-                                 ItemTemplate="{StaticResource DocxTemplateRow}" SelectionChanged="SelectTemplate"
-                                 MinHeight="82" MaxHeight="196" Margin="0,8,0,8" BorderThickness="0"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
-                        <WrapPanel>
-                            <Button x:Name="AddTemplateButton" Content="+ 템플릿 추가" Click="PickTemplate" Margin="0,0,6,4"
-                                    ToolTip="API 키가 있으면 템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 분석합니다."/>
-                            <Button x:Name="DefaultTemplateButton" Content="기본값으로 설정" Click="SetDefaultTemplate" Margin="0,0,6,4"/>
-                            <Button x:Name="AnalyzeTemplateButton" Content="AI 분석" Click="AnalyzeTemplate" Margin="0,0,6,4"
-                                    ToolTip="템플릿의 표 구조와 일부 셀 텍스트를 OpenAI로 전송해 다시 분석합니다."/>
-                            <Button x:Name="RemoveTemplateButton" Content="삭제" Click="RemoveTemplate"
-                                    Foreground="{StaticResource Danger}" Margin="0,0,0,4"/>
-                        </WrapPanel>
-                        <TextBlock x:Name="TemplateFeedback" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
     </DockPanel>
 </Window>

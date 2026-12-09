@@ -86,9 +86,14 @@ public sealed class DocxTemplateMapStore
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private readonly string _path;
+    private readonly string? _legacyPath;
 
-    public DocxTemplateMapStore(string? path = null) => _path = path ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecture Notes", "template-maps.json");
+    public DocxTemplateMapStore(string? path = null)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecture Notes");
+        _path = path ?? Path.Combine(folder, "docx-template-maps.json");
+        _legacyPath = path is null ? Path.Combine(folder, "template-maps.json") : null;
+    }
 
     public DocxTemplateMapping? Find(string hash) => Load().GetValueOrDefault(hash);
 
@@ -111,10 +116,11 @@ public sealed class DocxTemplateMapStore
 
     private Dictionary<string, DocxTemplateMapping> Load()
     {
-        if (!File.Exists(_path)) return new();
+        var path = File.Exists(_path) ? _path : _legacyPath;
+        if (path is null) return new();
         try
         {
-            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return JsonSerializer.Deserialize<Dictionary<string, DocxTemplateMapping>>(stream, ArchiveJson.Options) ?? new();
         }
         catch (JsonException) { return new(); }

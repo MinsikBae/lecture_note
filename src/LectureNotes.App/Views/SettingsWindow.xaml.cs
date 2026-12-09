@@ -1,8 +1,11 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Navigation;
 using LectureNotes.App.Services;
 using LectureNotes.App.ViewModels;
 using LectureNotes.Core;
@@ -18,6 +21,10 @@ public partial class SettingsWindow : Window
     private readonly DpapiCredentialStore _credentials = new();
     private CancellationTokenSource? _connectionTest;
     private CancellationTokenSource? _templateOperation;
+    private CancellationTokenSource? _backupOperation;
+    private CancellationTokenSource? _updateOperation;
+    private ReleaseCheckResult? _availableRelease;
+    private bool HasMaintenanceOperation => _backupOperation is not null || _updateOperation is not null;
     private string _initialSavedKey = "";
     private bool _savingSettings;
     private string Key => VisibleSecret.Visibility == Visibility.Visible ? VisibleSecret.Text : Secret.Password;
@@ -26,14 +33,8 @@ public partial class SettingsWindow : Window
     {
         _workspace = workspace;
         InitializeComponent();
-        var settings = workspace.CurrentSettings;
-        var core = settings.Core;
-        SilenceThreshold.Text = core.SilenceThreshold.ToString(CultureInfo.CurrentCulture);
-        AutoPause.IsChecked = core.AutoPauseEnabled;
-        StorageFolder.Text = core.StorageFolder ?? "";
-        DefaultCompany.Text = core.DefaultCompany;
-        DefaultAuthor.Text = core.DefaultAuthor;
-        DefaultReviewer.Text = core.DefaultReviewer;
+        CurrentVersionBadge.Text = WindowsSelfUpdater.CurrentVersionTag;
+        RefreshSettingsFields();
         TemplateCategory.SelectedIndex = 0;
         try
         {
@@ -41,6 +42,147 @@ public partial class SettingsWindow : Window
             Secret.Password = _initialSavedKey;
         }
         catch (Exception) { Feedback.Text = "저장된 키를 열 수 없습니다. 현재 Windows 계정에서 키를 다시 저장하세요."; }
+    }
+
+    private void RefreshSettingsFields()
+    {
+        var core = _workspace.CurrentSettings.Core;
+        SilenceThreshold.Text = core.SilenceThreshold.ToString(CultureInfo.CurrentCulture);
+        AutoPause.IsChecked = core.AutoPauseEnabled;
+        StorageFolder.Text = core.StorageFolder ?? "";
+        DefaultCompany.Text = core.DefaultCompany;
+        DefaultAuthor.Text = core.DefaultAuthor;
+        DefaultReviewer.Text = core.DefaultReviewer;
+    }
+
+    private void OpenDeveloperMail(object sender, RequestNavigateEventArgs e)
+    {
+        e.Handled = true;
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Win32Exception) { Feedback.Text = "기본 메일 앱을 열 수 없습니다."; }
+    }
+
+    private bool CanStartMaintenance(TextBlock feedback)
+    {
+        if (_workspace.IsRecording || _workspace.IsBusy || !_workspace.CanConfigure)
+        {
+            feedback.Text = "녹음을 중지하거나 진행 중인 작업이 끝날 때까지 기다려 주세요.";
+            return false;
+        }
+
+        return !HasMaintenanceOperation && !_savingSettings && _templateOperation is null;
+    }
+
+    private async void ExportBackup(object sender, RoutedEventArgs e)
+    {
+        if (!CanStartMaintenance(BackupFeedback)) return;
+        var dialog = new SaveFileDialog
+        {
+            Title = "전체 데이터 ZIP 백업", Filter = "ZIP 파일|*.zip", DefaultExt = ".zip",
+            FileName = $"LectureNotes-backup-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+        };
+        if (dialog.ShowDialog(this) != true || !CanStartMaintenance(BackupFeedback)) return;
+
+        await RunMaintenanceAsync(BackupFeedback, backup: true, async token =>
+        {
+            BackupFeedback.Text = "전체 데이터를 백업하는 중…";
+            var summary = await _workspace.ExportBackupAsync(dialog.FileName, WindowsSelfUpdater.CurrentVersionTag, token);
+            return $"백업을 완료했습니다. 파일 {summary.FileCount:N0}개 · {summary.TotalBytes:N0}바이트";
+        }, "백업을 만들 수 없습니다.");
+    }
+
+    private async void RestoreBackup(object sender, RoutedEventArgs e)
+    {
+        if (!CanStartMaintenance(BackupFeedback)) return;
+        var dialog = new OpenFileDialog { Title = "백업에서 복원", Filter = "ZIP 파일|*.zip" };
+        if (dialog.ShowDialog(this) != true) return;
+        if (MessageBox.Show(this, "백업과 이름이 같은 파일은 백업 내용으로 덮어씁니다. 복원할까요?", Title,
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes ||
+            !CanStartMaintenance(BackupFeedback)) return;
+
+        await RunMaintenanceAsync(BackupFeedback, backup: true, async token =>
+        {
+            BackupFeedback.Text = "백업에서 복원하는 중…";
+            var summary = await _workspace.RestoreBackupAsync(dialog.FileName, token);
+            if (IsVisible)
+            {
+                RefreshSettingsFields();
+                RefreshTemplates();
+                TemplateFeedback.Text = "";
+            }
+            return $"복원을 완료했습니다. 파일 {summary.FileCount:N0}개 · {summary.TotalBytes:N0}바이트";
+        }, "백업에서 복원할 수 없습니다.");
+    }
+
+    private async void CheckUpdate(object sender, RoutedEventArgs e)
+    {
+        if (!CanStartMaintenance(UpdateFeedback)) return;
+        _availableRelease = null;
+        InstallUpdateButton.Visibility = Visibility.Collapsed;
+        await RunMaintenanceAsync(UpdateFeedback, backup: false, async token =>
+        {
+            UpdateFeedback.Text = "최신 버전을 확인하는 중…";
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            var release = await AppUpdater.CheckLatestAsync(http, WindowsSelfUpdater.CurrentVersionTag,
+                RuntimeInformation.OSArchitecture, token);
+            token.ThrowIfCancellationRequested();
+            if (!release.IsUpdateAvailable) return "최신 버전을 사용 중입니다.";
+            if (release.DownloadUrl is null)
+                return $"{release.LatestTag} 버전이 출시됐지만 이 Windows에 설치할 파일을 찾을 수 없습니다.";
+
+            _availableRelease = release;
+            InstallUpdateButton.Visibility = Visibility.Visible;
+            return $"{release.LatestTag} 버전을 설치할 수 있습니다.";
+        }, "업데이트를 확인할 수 없습니다.");
+    }
+
+    private async void InstallUpdate(object sender, RoutedEventArgs e)
+    {
+        if (!CanStartMaintenance(UpdateFeedback) || _availableRelease is not { } release) return;
+        await RunMaintenanceAsync(UpdateFeedback, backup: false, async token =>
+        {
+            UpdateFeedback.Text = "업데이트를 다운로드하는 중…";
+            var progress = new Progress<double>(value =>
+            {
+                if (!token.IsCancellationRequested && _updateOperation?.Token == token)
+                    UpdateFeedback.Text = $"업데이트 다운로드 중 · {value:P0}";
+            });
+            var path = await WindowsSelfUpdater.DownloadUpdateAsync(release, progress, token);
+            if (_workspace.IsRecording || !_workspace.CanConfigure)
+                return "녹음을 중지하거나 진행 중인 작업이 끝날 때까지 기다려 주세요.";
+
+            await _workspace.SaveAsync();
+            token.ThrowIfCancellationRequested();
+            WindowsSelfUpdater.LaunchReplacementAndExit(path);
+            return "새 버전으로 다시 시작합니다.";
+        }, "업데이트를 설치할 수 없습니다.");
+    }
+
+    private async Task RunMaintenanceAsync(TextBlock feedback, bool backup, Func<CancellationToken, Task<string>> operation,
+        string failure)
+    {
+        using var cancellation = new CancellationTokenSource();
+        if (backup) _backupOperation = cancellation;
+        else _updateOperation = cancellation;
+        UpdateTemplateButtons();
+        try
+        {
+            var message = await operation(cancellation.Token);
+            if (!cancellation.IsCancellationRequested) feedback.Text = message;
+        }
+        catch (Exception error)
+        {
+            if (!cancellation.IsCancellationRequested) feedback.Text = $"{failure} {error.Message}";
+        }
+        finally
+        {
+            if (backup) _backupOperation = null;
+            else _updateOperation = null;
+            UpdateTemplateButtons();
+        }
     }
 
     private void Reveal(object sender, RoutedEventArgs e)
@@ -159,7 +301,9 @@ public partial class SettingsWindow : Window
     private void UpdateTemplateButtons()
     {
         if (AddTemplateButton is null) return;
-        var ready = !_savingSettings && _templateOperation is null;
+        var ready = !_savingSettings && _templateOperation is null && !HasMaintenanceOperation;
+        ExportBackupButton.IsEnabled = RestoreBackupButton.IsEnabled =
+            CheckUpdateButton.IsEnabled = InstallUpdateButton.IsEnabled = ready;
         var selected = SelectedTemplate;
         var custom = selected?.Item.IsBuiltIn == false;
         TestButton.IsEnabled = !_savingSettings && _connectionTest is null;
@@ -274,7 +418,7 @@ public partial class SettingsWindow : Window
 
     private async void SaveSettings(object sender, RoutedEventArgs e)
     {
-        if (_savingSettings || _templateOperation is not null) return;
+        if (_savingSettings || _templateOperation is not null || HasMaintenanceOperation) return;
 
         try
         {
@@ -352,6 +496,8 @@ public partial class SettingsWindow : Window
         if (e.Cancel) return;
         _connectionTest?.Cancel();
         _templateOperation?.Cancel();
+        _updateOperation?.Cancel();
+        _backupOperation?.Cancel();
         Secret.Clear();
         VisibleSecret.Clear();
     }

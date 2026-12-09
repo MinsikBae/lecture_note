@@ -1,0 +1,61 @@
+using System.Runtime.InteropServices;
+using LectureNotes.Core.Services;
+
+namespace LectureNotes.Core.Tests;
+
+public sealed class AppUpdaterTests
+{
+    private const string ReleaseJson = """
+        {
+          "tag_name": "v1.2.0",
+          "html_url": "https://github.com/MinsikBae/lecture_note/releases/tag/v1.2.0",
+          "assets": [
+            { "name": "LectureNotes-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/download/archive.zip" },
+            { "name": "LectureNotes-v1.2.0-win-x64.exe", "browser_download_url": "https://github.com/download/x64.exe" },
+            { "name": "LectureNotes-v1.2.0-win-arm64.exe", "browser_download_url": "https://release-assets.githubusercontent.com/arm64.exe" }
+          ]
+        }
+        """;
+
+    [Theory]
+    [InlineData("V1.1+abcdef", true)]
+    [InlineData("v1.2-preview+abcdef", false)]
+    [InlineData("v1.10.0", false)]
+    [InlineData("invalid", true)]
+    public void ComparesNumericVersion(string current, bool available)
+    {
+        var result = AppUpdater.ParseReleaseJson(ReleaseJson, current, Architecture.X64);
+        Assert.Equal(available, result.IsUpdateAvailable);
+        Assert.Equal(current, result.CurrentVersion);
+        Assert.Equal("v1.2.0", result.LatestTag);
+    }
+
+    [Theory]
+    [InlineData(Architecture.X64, "x64", "https://github.com/download/x64.exe")]
+    [InlineData(Architecture.Arm64, "arm64", "https://release-assets.githubusercontent.com/arm64.exe")]
+    public void SelectsExecutableForArchitecture(Architecture architecture, string platform, string url)
+    {
+        var result = AppUpdater.ParseReleaseJson(ReleaseJson, "v1.1.0", architecture);
+        Assert.Equal($"LectureNotes-v1.2.0-win-{platform}.exe", result.AssetName);
+        Assert.Equal(url, result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("https://github.com.evil.example/x64.exe")]
+    [InlineData("https://github.com@evil.example/x64.exe")]
+    [InlineData("http://github.com/x64.exe")]
+    public void RejectsUntrustedDownloadUrl(string url)
+    {
+        var result = AppUpdater.ParseReleaseJson(
+            ReleaseJson.Replace("https://github.com/download/x64.exe", url), "1.1.0", Architecture.X64);
+        Assert.True(result.IsUpdateAvailable);
+        Assert.Null(result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData(null, "v1.1.0")]
+    [InlineData("1.3.0+abcdef", "v1.3.0")]
+    [InlineData("V1.3.0-preview+abcdef", "v1.3.0-preview")]
+    public void FormatsInformationalVersion(string? version, string tag) =>
+        Assert.Equal(tag, AppUpdater.FormatTag(version));
+}
