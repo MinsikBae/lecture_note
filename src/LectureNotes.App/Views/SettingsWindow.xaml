@@ -80,9 +80,18 @@
                                 <TextBox x:Name="SilenceThreshold" Width="110" HorizontalAlignment="Left" Margin="0,4,0,12" AutomationProperties.Name="무음 임계값"/>
                                 <TextBlock Text="기록 저장 폴더" Style="{StaticResource Caption}"/>
                                 <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="기본 경로" Click="ResetStorageFolder" Margin="6,0,0,0"/>
                                     <Button DockPanel.Dock="Right" Content="폴더 선택" Click="PickFolder" Margin="6,0,0,0"/>
                                     <TextBox x:Name="StorageFolder" AutomationProperties.Name="기록 저장 폴더"/>
                                 </DockPanel>
+                                <TextBlock Text="내보내기 기본 폴더 (DOCX · HTML)" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="기본값" Click="ResetExportFolder" Margin="6,0,0,0"/>
+                                    <Button DockPanel.Dock="Right" Content="폴더 선택" Click="PickExportFolder" Margin="6,0,0,0"/>
+                                    <TextBox x:Name="ExportFolder" AutomationProperties.Name="내보내기 기본 폴더 (DOCX · HTML)"/>
+                                </DockPanel>
+                                <TextBlock Text="비워 두면 최근 저장한 폴더(최초에는 다운로드 폴더)가 자동으로 열립니다."
+                                           Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

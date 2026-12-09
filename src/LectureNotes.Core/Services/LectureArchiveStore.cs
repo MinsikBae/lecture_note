@@ -9,9 +9,50 @@ public sealed class LectureArchiveStore(string? indexRoot = null, string? docume
 {
     private readonly string _indexRoot = Path.GetFullPath(indexRoot ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecture Notes"));
-    private readonly string _documentsRoot = Path.GetFullPath(documentsRoot ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Lecture Notes"));
+    private readonly string _documentsRoot = documentsRoot is null ? DefaultDocumentsFolder : Path.GetFullPath(documentsRoot);
     private static readonly SemaphoreSlim WriteGate = new(1);
+
+    public static string DefaultDocumentsFolder => Path.GetFullPath(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Lecture Notes"));
+
+    public static string DefaultExportFallbackFolder
+    {
+        get
+        {
+            var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return Directory.Exists(downloads) ? downloads : DefaultDocumentsFolder;
+        }
+    }
+
+    public static string ResolveExportDirectory(AppSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.ExportFolder))
+        {
+            try
+            {
+                var folder = Path.GetFullPath(settings.ExportFolder);
+                if (Directory.Exists(folder))
+                    return folder;
+
+                var parent = Directory.GetParent(folder);
+                if (parent is not null && parent.Exists)
+                {
+                    Directory.CreateDirectory(folder);
+                    return folder;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // An unavailable configured directory should still let the export dialog open.
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(settings.LastExportFolder) && Directory.Exists(settings.LastExportFolder))
+        {
+            return Path.GetFullPath(settings.LastExportFolder);
+        }
+
+        return DefaultExportFallbackFolder;
+    }
 
     private string Sessions => Path.Combine(_indexRoot, "Sessions");
     private string Deleted => Path.Combine(_indexRoot, "Deleted Sessions");

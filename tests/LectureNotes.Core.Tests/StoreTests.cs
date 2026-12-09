@@ -104,6 +104,40 @@ public sealed class AliasStoreTests
 
 public sealed class LectureArchiveStoreTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PrefersConfiguredExportFolderAndCreatesItIfNeeded(bool folderExists)
+    {
+        using var temp = new TemporaryDirectory();
+        var export = temp.FilePath("export");
+        if (folderExists) Directory.CreateDirectory(export);
+        var settings = new AppSettings { ExportFolder = export, LastExportFolder = temp.Path };
+
+        Assert.Equal(export, LectureArchiveStore.ResolveExportDirectory(settings));
+        Assert.True(Directory.Exists(export));
+    }
+
+    [Fact]
+    public void UsesLastExportFolderWhenNoFixedFolderIsSet()
+    {
+        using var temp = new TemporaryDirectory();
+        var settings = new AppSettings { LastExportFolder = temp.Path };
+
+        Assert.Equal(temp.Path, LectureArchiveStore.ResolveExportDirectory(settings));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UsesDefaultExportFallbackWhenLastExportFolderIsUnsetOrMissing(bool setMissingFolder)
+    {
+        using var temp = new TemporaryDirectory();
+        var settings = new AppSettings { LastExportFolder = setMissingFolder ? temp.FilePath("missing") : null };
+
+        Assert.Equal(LectureArchiveStore.DefaultExportFallbackFolder, LectureArchiveStore.ResolveExportDirectory(settings));
+    }
+
     [Fact]
     public async Task WritesUtf8MacSchemaAndSoftDeletesOnlyIndex()
     {

@@ -502,12 +502,15 @@ public sealed partial class WorkspaceViewModel
         {
             await Task.Run(() => AudioImportDecoder.Decode(path, normalized, token), token);
             using var input = File.OpenRead(normalized);
-            foreach (var chunk in AudioChunker.SplitWav(input))
+            var chunks = AudioChunker.SplitWav(input).ToList();
+            SetBusyProgress(0, chunks.Count);
+            for (var i = 0; i < chunks.Count; i++)
             {
-                var output = await client.TranscribeAsync(chunk, "chunk.wav", source, model,
+                Status = $"전체 재전사 중 ({i + 1}/{chunks.Count})";
+                var output = await client.TranscribeAsync(chunks[i], "chunk.wav", source, model,
                     cancellationToken: token);
                 parts.Add(output.Text.Trim());
-                Status = $"전체 재전사 중 · {parts.Count}개 구간 완료";
+                SetBusyProgress(i + 1, chunks.Count);
             }
             var transcript = Aliases.ApplyReplacements(string.Join("\n", parts.Where(x => x.Length > 0)));
             if (transcript.Length == 0)

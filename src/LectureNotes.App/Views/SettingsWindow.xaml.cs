@@ -46,7 +46,8 @@ public partial class SettingsWindow : Window
         var core = _workspace.CurrentSettings.Core;
         SilenceThreshold.Text = core.SilenceThreshold.ToString(CultureInfo.CurrentCulture);
         AutoPause.IsChecked = core.AutoPauseEnabled;
-        StorageFolder.Text = core.StorageFolder ?? "";
+        StorageFolder.Text = core.StorageFolder ?? LectureArchiveStore.DefaultDocumentsFolder;
+        ExportFolder.Text = core.ExportFolder ?? "";
         DefaultCompany.Text = core.DefaultCompany;
         DefaultAuthor.Text = core.DefaultAuthor;
         DefaultReviewer.Text = core.DefaultReviewer;
@@ -256,11 +257,22 @@ public partial class SettingsWindow : Window
         catch (Exception) { Feedback.Text = "저장된 API 키를 삭제할 수 없습니다."; }
     }
 
-    private void PickFolder(object sender, RoutedEventArgs e)
+    private void PickFolder(object sender, RoutedEventArgs e) =>
+        PickDirectory(StorageFolder, "기록 저장 폴더 선택");
+
+    private void ResetStorageFolder(object sender, RoutedEventArgs e) =>
+        StorageFolder.Text = LectureArchiveStore.DefaultDocumentsFolder;
+
+    private void PickExportFolder(object sender, RoutedEventArgs e) =>
+        PickDirectory(ExportFolder, "내보내기 기본 폴더 선택");
+
+    private void ResetExportFolder(object sender, RoutedEventArgs e) => ExportFolder.Text = "";
+
+    private void PickDirectory(TextBox field, string title)
     {
-        var dialog = new OpenFolderDialog { Title = "기록 저장 폴더 선택" };
-        if (Directory.Exists(StorageFolder.Text)) dialog.InitialDirectory = StorageFolder.Text;
-        if (dialog.ShowDialog(this) == true) StorageFolder.Text = dialog.FolderName;
+        var dialog = new OpenFolderDialog { Title = title };
+        if (Directory.Exists(field.Text)) dialog.InitialDirectory = field.Text;
+        if (dialog.ShowDialog(this) == true) field.Text = dialog.FolderName;
     }
 
     private DocxTemplateCategory Category => (DocxTemplateCategory)((ComboBoxItem)TemplateCategory.SelectedItem).Tag;
@@ -406,11 +418,25 @@ public partial class SettingsWindow : Window
             var threshold = ReadThreshold();
             var current = _workspace.CurrentSettings;
             var storage = BlankToNull(StorageFolder.Text);
-            if (storage is not null) storage = Directory.CreateDirectory(Path.GetFullPath(storage)).FullName;
+            if (storage is not null)
+            {
+                var fullPath = Path.GetFullPath(storage);
+                var defaultPath = LectureArchiveStore.DefaultDocumentsFolder;
+                storage = string.Equals(
+                    fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    defaultPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : Directory.CreateDirectory(fullPath).FullName;
+            }
+
+            var export = BlankToNull(ExportFolder.Text);
+            if (export is not null) export = Directory.CreateDirectory(Path.GetFullPath(export)).FullName;
 
             var core = current.Core with
             {
                 StorageFolder = storage,
+                ExportFolder = export,
                 DefaultCompany = DefaultCompany.Text.Trim(),
                 DefaultAuthor = DefaultAuthor.Text.Trim(),
                 DefaultReviewer = DefaultReviewer.Text.Trim(),

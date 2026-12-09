@@ -206,7 +206,7 @@ public partial class MainWindow : Window
     private async void ExportReport(object sender, RoutedEventArgs e) =>
         await _workspace.RunAsync(async token =>
         {
-            if (_workspace.Lecture is not { } lecture || string.IsNullOrWhiteSpace(_workspace.Markdown))
+            if (_workspace.Lecture is null || string.IsNullOrWhiteSpace(_workspace.Markdown))
             {
                 _workspace.Status = "먼저 보고서를 작성하세요.";
                 return;
@@ -238,11 +238,12 @@ public partial class MainWindow : Window
             {
                 FileName = LectureArchiveStore.SanitizeTitle(_workspace.Title),
                 DefaultExt = extension, Filter = $"{label} (*{extension})|*{extension}",
-                InitialDirectory = lecture.SessionFolderPath ?? ""
+                InitialDirectory = _workspace.ResolveExportDirectory()
             };
             if (dialog.ShowDialog(this) != true) return;
 
             var markdown = await _workspace.ExportAsync(dialog.FileName, format, token, templatePath);
+            _workspace.RememberExportDirectory(dialog.FileName);
             if (format == LectureNotes.Core.Export.DocumentFormat.Markdown)
                 CopyMarkdown(markdown, saved: true);
         });
@@ -250,7 +251,7 @@ public partial class MainWindow : Window
     private async void SaveAudio(object sender, RoutedEventArgs e) =>
         await _workspace.RunAsync(async token =>
         {
-            if (_workspace.Lecture is not { AudioPath: { } source } lecture || !File.Exists(source))
+            if (_workspace.Lecture is not { AudioPath: { } source } || !File.Exists(source))
             {
                 _workspace.Status = "저장된 오디오가 없습니다.";
                 return;
@@ -263,10 +264,13 @@ public partial class MainWindow : Window
                 FileName = LectureArchiveStore.SanitizeTitle(_workspace.Title) + extension,
                 DefaultExt = extension,
                 Filter = extension.Length == 0 ? "모든 파일|*.*" : $"녹음본 (*{extension})|*{extension}",
-                InitialDirectory = lecture.SessionFolderPath ?? ""
+                InitialDirectory = _workspace.ResolveExportDirectory()
             };
             if (dialog.ShowDialog(this) == true)
+            {
                 await _workspace.SaveAudioAsync(dialog.FileName, token);
+                _workspace.RememberExportDirectory(dialog.FileName);
+            }
         });
 
     protected override async void OnClosing(CancelEventArgs e)

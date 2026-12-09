@@ -17,6 +17,8 @@ public sealed record AppSettings
     public string DefaultAuthor { get; init; } = "";
     public string DefaultReviewer { get; init; } = "";
     public string? StorageFolder { get; init; }
+    public string? ExportFolder { get; init; }
+    public string? LastExportFolder { get; init; }
     public SupportedLanguage SourceLanguage { get; init; }
     public CaptureSourceMode CaptureSource { get; init; }
     public LiveTranscriptionMode LiveMode { get; init; }

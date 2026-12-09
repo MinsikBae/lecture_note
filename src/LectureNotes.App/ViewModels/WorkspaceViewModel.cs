@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LectureNotes.App.Services;
@@ -39,6 +40,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     private SavedLecture? _lecture;
     private CancellationTokenSource? _operationCancellation;
     private Task _operation = Task.CompletedTask;
+    private readonly DispatcherTimer _busyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DateTimeOffset _busyStartedAt;
+    private int _busyCompletedSteps;
+    private int _busyTotalSteps;
     private FinalReport? _lastSavedReport;
     private bool _loading;
     private bool _dirty;
@@ -56,6 +61,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _elapsed = "00:00:00";
     [ObservableProperty] private double _level;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _busyTimingText = "";
+    [ObservableProperty] private bool _hasBusyProgress;
+    [ObservableProperty] private double _busyProgressPercent;
     [ObservableProperty] private bool _isRecording;
     [ObservableProperty] private bool _isPaused;
     [ObservableProperty] private bool _autoReports = true;
@@ -112,6 +120,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public WorkspaceViewModel()
     {
+        _busyTimer.Tick += (_, _) => UpdateBusyTiming();
         Sessions = CollectionViewSource.GetDefaultView(_sessions);
         Sessions.Filter = item => item is SessionRow row &&
             (row.IsRecording || row.Title.Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase));
@@ -164,15 +173,37 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             await SaveAsync();
             _playback.CloseFile();
             UpdatePlayback();
-            var storage = _settings.Core.StorageFolder;
+            var local = _settings.Core;
             var summary = await _archive.RestoreBackupAsync(source, ct);
             var restored = _settingsStore.Load();
             // Restored files live in the destination workspace, including across Windows accounts.
-            ApplySettings(restored with { Core = restored.Core with { StorageFolder = storage } });
+            ApplySettings(restored with
+            {
+                Core = restored.Core with
+                {
+                    StorageFolder = local.StorageFolder,
+                    ExportFolder = local.ExportFolder,
+                    LastExportFolder = local.LastExportFolder
+                }
+            });
             await ReloadWorkspaceAsync(continueOnError: false);
             return summary;
         }
         finally { IsBusy = false; }
+    }
+
+    public string ResolveExportDirectory() => LectureArchiveStore.ResolveExportDirectory(_settings.Core);
+
+    public void RememberExportDirectory(string filePath)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder) ||
+            string.Equals(folder, _settings.Core.LastExportFolder, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var settings = _settings with { Core = _settings.Core with { LastExportFolder = folder } };
+        _settingsStore.Save(settings);
+        _settings = settings;
     }
 
     public void ApplySettings(DesktopSettings value, bool persist = true)
@@ -510,13 +541,54 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
         using var cancellation = new CancellationTokenSource();
         _operationCancellation = cancellation;
         IsBusy = true;
-        try { await action(cancellation.Token); }
+        try
+        {
+            _busyStartedAt = DateTimeOffset.UtcNow;
+            SetBusyProgress(0, 0);
+            _busyTimer.Start();
+            await action(cancellation.Token);
+        }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { Status = "작업을 취소했습니다."; }
         catch (Exception error) { SetError("작업을 완료할 수 없습니다", error); }
         finally
         {
+            _busyTimer.Stop();
             _operationCancellation = null;
             IsBusy = false;
+            HasBusyProgress = false;
+            BusyProgressPercent = 0;
+            BusyTimingText = "";
+        }
+    }
+
+    private void SetBusyProgress(int completed, int total)
+    {
+        _busyCompletedSteps = completed;
+        _busyTotalSteps = total;
+        HasBusyProgress = total > 0;
+        BusyProgressPercent = total > 0 ? Math.Clamp(completed * 100.0 / total, 0, 100) : 0;
+        UpdateBusyTiming();
+    }
+
+    private void UpdateBusyTiming()
+    {
+        var elapsed = DateTimeOffset.UtcNow - _busyStartedAt;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+
+        string Format(TimeSpan span) => span.TotalHours >= 1 ? span.ToString(@"hh\:mm\:ss") : span.ToString(@"mm\:ss");
+
+        if (_busyTotalSteps > 0 && _busyCompletedSteps > 0 && _busyCompletedSteps < _busyTotalSteps)
+        {
+            var remaining = TimeSpan.FromSeconds(Math.Max(1, elapsed.TotalSeconds / _busyCompletedSteps * (_busyTotalSteps - _busyCompletedSteps)));
+            BusyTimingText = $"경과 {Format(elapsed)} · 예상 남은 시간 약 {Format(remaining)}";
+        }
+        else if (_busyTotalSteps > 0 && _busyCompletedSteps == 0)
+        {
+            BusyTimingText = $"경과 {Format(elapsed)} · 예상 시간 계산 중…";
+        }
+        else
+        {
+            BusyTimingText = $"경과 {Format(elapsed)}";
         }
     }
 
@@ -557,6 +629,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _busyTimer.Stop();
         _autosave?.Cancel();
         _playback.Dispose();
         _http.Dispose();
