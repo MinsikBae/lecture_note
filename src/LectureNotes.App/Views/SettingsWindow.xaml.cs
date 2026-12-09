@@ -1,11 +1,9 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Navigation;
 using LectureNotes.App.Services;
 using LectureNotes.App.ViewModels;
 using LectureNotes.Core;
@@ -53,16 +51,6 @@ public partial class SettingsWindow : Window
         DefaultCompany.Text = core.DefaultCompany;
         DefaultAuthor.Text = core.DefaultAuthor;
         DefaultReviewer.Text = core.DefaultReviewer;
-    }
-
-    private void OpenDeveloperMail(object sender, RequestNavigateEventArgs e)
-    {
-        e.Handled = true;
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch (Win32Exception) { Feedback.Text = "기본 메일 앱을 열 수 없습니다."; }
     }
 
     private bool CanStartMaintenance(TextBlock feedback)

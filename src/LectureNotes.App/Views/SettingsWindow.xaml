@@ -37,10 +37,8 @@
             <DockPanel>
                 <Button x:Name="SaveSettingsButton" DockPanel.Dock="Right" Content="설정 저장" Click="SaveSettings"
                         Style="{StaticResource Primary}" IsDefault="True" VerticalAlignment="Center"/>
-                <StackPanel DockPanel.Dock="Left" Margin="0,0,12,0" VerticalAlignment="Center">
-                    <TextBlock><Run Text="Developed by "/><Hyperlink NavigateUri="mailto:chemdivv@gmail.com" RequestNavigate="OpenDeveloperMail" Foreground="{StaticResource LinkBlue}">chembae</Hyperlink></TextBlock>
-                    <TextBlock Text="chemdivv@gmail.com" Style="{StaticResource Caption}"/>
-                </StackPanel>
+                <TextBlock DockPanel.Dock="Left" Text="Developed by chembae" Style="{StaticResource Caption}"
+                           Margin="0,0,12,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="Feedback" Style="{StaticResource Caption}" TextWrapping="Wrap"
                            Margin="0,0,8,0" TextAlignment="Right"/>
             </DockPanel>
