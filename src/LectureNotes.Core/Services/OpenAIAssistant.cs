@@ -27,9 +27,16 @@ public sealed partial class OpenAIClient
         IReadOnlyList<AssistantTurn>? history = null, CancellationToken cancellationToken = default)
     {
         var (source, translation) = ReportEvidence(lecture);
+        var reportLanguage = lecture.FinalReport?.Language ?? ReportLanguage.Korean;
         var input = JsonSerializer.Serialize(new
         {
-            record = new { title = lecture.Title, source, translation, report = lecture.FinalReport?.Markdown, style = lecture.FinalReport?.Style?.ToString() },
+            record = new
+            {
+                title = lecture.Title, source, translation,
+                report = lecture.FinalReport?.Markdown,
+                style = lecture.FinalReport?.Style?.ToString(),
+                reportLanguage = reportLanguage.ToString()
+            },
             history = history?.Select(turn => new { role = turn.Role, text = turn.Text }),
             request = message
         });
@@ -53,7 +60,7 @@ public sealed partial class OpenAIClient
                 사용자가 명시적으로 요청한 변경만 actions에 반환하세요. 질문이나 조언에는 빈 배열을 사용하세요.
                 특정 단어나 용어를 다른 표현으로 바꿔달라는 요청에는 add_alias(before, after)를 사용하세요.
                 보고서 수정에는 부분 발췌가 아닌 전체 Markdown을 반환하세요.
-                보고서 보강 요청에는 update_report를 사용하고 기존 양식과 섹션을 유지하세요.
+                보고서 보강 요청에는 update_report를 사용하고 기존 양식과 섹션을 유지하세요.{(reportLanguage == ReportLanguage.English ? " 현재 보고서가 영어(English)이므로 update_report 본문과 제목은 영어로 작성하세요." : "")}
                 회의록이나 파트너링의 액션 아이템은 후속조치 목록에 정리하세요.
                 양식 변경에는 change_report_style과 regenerate=true를 사용하세요.
                 """,

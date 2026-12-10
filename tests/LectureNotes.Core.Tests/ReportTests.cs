@@ -448,6 +448,77 @@ public sealed class DocumentExporterTests
         Assert.DoesNotContain("<script>", html);
         Assert.DoesNotContain("href=\"javascript:", html);
     }
+
+    [Fact]
+    public async Task EnglishReportsParseSectionsAndExportWithEnglishLabels()
+    {
+        using var temp = new TemporaryDirectory();
+        const string markdown = """
+            # Buyer Pattern Review
+
+            ## Executive Summary
+            - Confirmed 0.5mm grading adjustment.
+
+            ## Discussion
+            ### Grading
+            - Updated position grading for XL sizes.
+
+            ## Q&A
+            - Q: Can we flip the press?
+            - A: Yes, direction can be reversed.
+
+            ## Wrap-Up & Follow-Up
+            ### Summary
+            - Proceed with revised mockups.
+            ### Action Items
+            - Send updated pattern files
+            """;
+        var parsed = ReportDraftParser.ParseMeeting(markdown);
+        Assert.Equal("Buyer Pattern Review", parsed.Topic);
+        Assert.Contains("Confirmed 0.5mm grading adjustment.", parsed.Summary);
+        Assert.Contains("Updated position grading", parsed.Discussion);
+        Assert.Contains("Can we flip the press?", parsed.Qa);
+        Assert.Contains("Proceed with revised mockups.", parsed.WrapUp);
+        Assert.Equal("Send updated pattern files", Assert.Single(parsed.FollowUps).Task);
+
+        var meetingReport = new FinalReport { Style = ReportStyle.Meeting, Language = ReportLanguage.English, Markdown = markdown };
+        var meetingDocx = temp.FilePath("meeting-en.docx");
+        var meetingHtml = temp.FilePath("meeting-en.html");
+        await DocumentExporter.ExportAsync(meetingDocx, meetingReport, LectureNotes.Core.Export.DocumentFormat.Docx);
+        await DocumentExporter.ExportAsync(meetingHtml, meetingReport, LectureNotes.Core.Export.DocumentFormat.Html);
+        using (var doc = WordprocessingDocument.Open(meetingDocx, false))
+        {
+            var text = doc.MainDocumentPart!.Document.InnerText;
+            Assert.Contains("Meeting Minutes", text);
+            Assert.Contains("Topic", text);
+            Assert.Contains("Meeting Summary", text);
+            Assert.Contains("Action Items", text);
+            Assert.Contains("Detailed Notes", text);
+            Assert.DoesNotContain("회의록", text);
+            Assert.DoesNotContain("할 일 목록", text);
+        }
+        var html = await File.ReadAllTextAsync(meetingHtml);
+        Assert.Contains("lang=\"en\"", html);
+        Assert.Contains("Topic", html);
+        Assert.DoesNotContain("주제", html);
+
+        var seminarReport = new FinalReport
+        {
+            Style = ReportStyle.SeminarBrief,
+            Language = ReportLanguage.English,
+            Markdown = "# Drug Discovery Seminar\n\n## Overview\n- Overview bullet\n\n## Session Highlights\n### Session 1\n- Detail\n\n## Key Takeaways & Relevance\n- Takeaway"
+        };
+        var seminarDocx = temp.FilePath("seminar-en.docx");
+        await DocumentExporter.ExportAsync(seminarDocx, seminarReport, LectureNotes.Core.Export.DocumentFormat.Docx);
+        using (var doc = WordprocessingDocument.Open(seminarDocx, false))
+        {
+            var text = doc.MainDocumentPart!.Document.InnerText;
+            Assert.Contains("Training / Seminar Report", text);
+            Assert.Contains("Training Date", text);
+            Assert.Contains("Training Details", text);
+            Assert.DoesNotContain("교육(훈련) 결과보고서", text);
+        }
+    }
 }
 
 public sealed class UsageCalculatorTests

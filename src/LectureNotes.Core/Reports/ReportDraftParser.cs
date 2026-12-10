@@ -20,20 +20,20 @@ public static class ReportDraftParser
         foreach (var (heading, body) in parsed.Sections)
         {
             var normalized = Normalize(heading);
-            if (normalized is "핵심요약" or "요약")
+            if (normalized is "핵심요약" or "요약" or "executivesummary" or "summary" or "meetingsummary" or "partneringsummary")
                 summaries.Add(body);
-            else if (normalized is "회사소개" or "기업소개")
+            else if (normalized is "회사소개" or "기업소개" or "companyoverview" or "companyintroduction" or "companyintroductions")
                 introductions.Add(body);
             else if (normalized is "qa" or "질의응답")
                 qa.Add(body);
-            else if (normalized is "wrapup및추후팔로업" or "wrapup" or "마무리")
+            else if (normalized is "wrapup및추후팔로업" or "wrapupfollowup" or "wrapupandfollowup" or "wrapup" or "마무리")
                 ParseWrapUp(body, wrapUp, tasks);
-            else if (normalized is "후속조치" or "할일목록" or "실행과제" or "액션아이템")
+            else if (normalized is "후속조치" or "할일목록" or "실행과제" or "액션아이템" or "actionitems" or "followup" or "followups" or "nextsteps")
                 AddTasks(body, tasks);
-            else if (normalized is "정리" or "결론")
+            else if (normalized is "정리" or "결론" or "conclusion" or "wrapupsummary")
                 wrapUp.Add(body);
             else
-                discussion.Add(normalized is "토론내용" or "회의내용" or "" ? body : $"### {heading}\n\n{body}");
+                discussion.Add(normalized is "토론내용" or "회의내용" or "discussion" or "keytopics" or "" ? body : $"### {heading}\n\n{body}");
         }
 
         return draft with
@@ -60,15 +60,29 @@ public static class ReportDraftParser
         {
             switch (Normalize(heading))
             {
-                case "개요": overview.Add(body); break;
+                case "개요":
+                case "overview":
+                case "trainingoverview":
+                    overview.Add(body); break;
                 case "세션별주요내용":
-                case "": sessions.Add(body); break;
+                case "sessionhighlights":
+                case "sessions":
+                case "keytopics":
+                case "":
+                    sessions.Add(body); break;
                 case "qa":
-                case "질의응답": qa.Add(body); break;
+                case "질의응답":
+                    qa.Add(body); break;
                 case "종합요약및업무연관성":
                 case "종합요약":
-                case "요약": summary.Add(body); break;
-                default: sessions.Add($"### {heading}\n\n{body}"); break;
+                case "요약":
+                case "keytakeawaysandrelevance":
+                case "keytakeaways":
+                case "summary":
+                case "executivesummary":
+                    summary.Add(body); break;
+                default:
+                    sessions.Add($"### {heading}\n\n{body}"); break;
             }
         }
 
@@ -83,7 +97,7 @@ public static class ReportDraftParser
     {
         foreach (var (heading, body) in Parse(markdown, sectionLevel: 3).Sections)
         {
-            if (Normalize(heading) is "후속조치" or "할일목록" or "실행과제" or "액션아이템")
+            if (Normalize(heading) is "후속조치" or "할일목록" or "실행과제" or "액션아이템" or "actionitems" or "followup" or "followups" or "nextsteps")
                 AddTasks(body, tasks);
             else
                 wrapUp.Add(body);

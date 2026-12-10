@@ -73,6 +73,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     [ObservableProperty] private SupportedLanguage _targetLanguage = SupportedLanguage.Korean;
     [ObservableProperty] private Choice<ReportStyle?>? _selectedReportChoice = ReportTypes[0];
     [ObservableProperty] private bool _detailedSummary;
+    [ObservableProperty] private ReportLanguage _reportLanguage = ReportLanguage.Korean;
     [ObservableProperty] private SessionRow? _selectedSession;
     [ObservableProperty] private IntermediateReport? _selectedSnapshot;
     [ObservableProperty] private double _playbackPosition;
@@ -91,6 +92,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
     public IReadOnlyList<Choice<bool>> SummaryDetailChoices { get; } =
     [
         new(false, "기본 요약"), new(true, "상세 요약")
+    ];
+    public IReadOnlyList<Choice<ReportLanguage>> ReportLanguageChoices { get; } =
+    [
+        new(ReportLanguage.Korean, "한국어"), new(ReportLanguage.English, "English")
     ];
     public IReadOnlyList<Choice<CaptureSourceMode>> CaptureChoices { get; } =
     [
@@ -342,6 +347,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             var reportType = style is null ? (ReportStyle?)null : FinalReportStyle(style, detailed: false);
             SelectedReportChoice = ReportChoices.Single(choice => choice.Value == reportType);
             DetailedSummary = style == ReportStyle.SeminarFull || lecture?.FinalReport?.IsDetailedSummary == true;
+            ReportLanguage = lecture?.FinalReport?.Language ?? ReportLanguage.Korean;
             SetSelection(lecture);
             RefreshReportLists();
             if (!IsRecording)

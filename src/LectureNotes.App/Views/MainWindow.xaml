@@ -211,6 +211,8 @@
                                           SelectedItem="{Binding SelectedReportChoice}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="보고서 유형"/>
                                 <ComboBox Width="118" ItemsSource="{Binding SummaryDetailChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
                                           SelectedValue="{Binding DetailedSummary}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="요약 상세도"/>
+                                <ComboBox Width="96" ItemsSource="{Binding ReportLanguageChoices}" SelectedValuePath="Value" DisplayMemberPath="Label"
+                                          SelectedValue="{Binding ReportLanguage}" IsEnabled="{Binding CanUseSavedRecord}" Margin="0,0,7,0" AutomationProperties.Name="보고서 언어"/>
                                 <Button Content="{Binding GenerateReportLabel}" Click="GenerateReport" IsEnabled="{Binding CanUseSavedRecord}"
                                         Style="{StaticResource Primary}" Margin="0,0,9,0"/>
                                 <ComboBox x:Name="ReportViewMode" SelectedIndex="0" Width="140" SelectionChanged="ChangeReportView" AutomationProperties.Name="보고서 보기 모드">

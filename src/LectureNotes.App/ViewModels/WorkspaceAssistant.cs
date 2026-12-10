@@ -69,7 +69,9 @@ public sealed partial class WorkspaceViewModel
                     changed = await client.GenerateFinalAsync(previous, change.Style, CaptureSettings(),
                         detailedMeeting: !IsSeminar(change.Style) && DetailedSummary,
                         ownCompany: Prefer(previous.MeetingReportDraft?.ParticipantMetadata?.Own.Company, _settings.Core.DefaultCompany),
-                        counterparty: previous.FinalReport?.CounterpartyName ?? previous.PendingCounterpartyName, cancellationToken: token);
+                        counterparty: previous.FinalReport?.CounterpartyName ?? previous.PendingCounterpartyName,
+                        cancellationToken: token,
+                        reportLanguage: previous.FinalReport?.Language ?? ReportLanguage);
                 }
                 else
                 {

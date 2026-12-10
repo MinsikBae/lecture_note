@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 namespace LectureNotes.Core;
 
 public enum ReportStyle { Meeting, Partnering, SeminarBrief, SeminarFull }
+public enum ReportLanguage { Korean, English }
 public enum SupportedLanguage { Auto, English, Japanese, Chinese, Korean }
 public enum CaptureSourceMode { Microphone, SystemAudio, Both }
 public enum LiveTranscriptionMode { CostEfficient, Realtime }
@@ -76,6 +77,7 @@ public sealed record FinalReport
     public string GeneratedBy { get; init; } = "";
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public ReportStyle? Style { get; init; }
+    public ReportLanguage? Language { get; init; }
     public bool? IsDetailedSummary { get; init; }
     public string? CounterpartyName { get; init; }
     [JsonPropertyName("bodyTemplateID")]

@@ -29,10 +29,12 @@ public static partial class DocumentExporter
         AppSettings? settings = null, DocxAiFillPlan? aiFillPlan = null)
     {
         var style = report.Style ?? ReportStyle.Meeting;
+        var reportLanguage = report.Language ?? ReportLanguage.Korean;
+        var english = reportLanguage == ReportLanguage.English;
         var isSeminar = style is ReportStyle.SeminarBrief or ReportStyle.SeminarFull;
         var markdown = !string.IsNullOrWhiteSpace(report.Markdown) ? report.Markdown : isSeminar
-            ? ReportMarkdownRenderer.Render(seminar ?? new())
-            : ReportMarkdownRenderer.Render(meeting ?? new());
+            ? ReportMarkdownRenderer.Render(seminar ?? new(), reportLanguage)
+            : ReportMarkdownRenderer.Render(meeting ?? new(), reportLanguage);
         settings ??= new();
         var parsedMeeting = ReportDraftParser.ParseMeeting(markdown);
         if (isSeminar)
@@ -43,13 +45,11 @@ public static partial class DocumentExporter
         var fields = ExportFields(report, isSeminar ? null : meeting, isSeminar ? seminar : null, settings,
             parsedMeeting.Topic, followUps);
         var metadata = isSeminar
-            ? SeminarFields(seminar!, fields)
-            : Fields(("주제", fields["title"]), ("일시", fields["dateTime"]), ("장소", fields["location"]),
-                ("참석자", fields["attendees"]), ("회사", fields["company"]), ("작성자", fields["author"]),
-                ("검토자", fields["reviewer"]), ("상대 회사", fields["counterparty"]));
+            ? SeminarFields(seminar!, fields, english)
+            : MeetingHtmlFields(fields, english);
         if (format is LectureNotes.Core.Export.DocumentFormat.Markdown or LectureNotes.Core.Export.DocumentFormat.Html)
         {
-            var output = format == LectureNotes.Core.Export.DocumentFormat.Markdown ? markdown : ToHtml(markdown, metadata);
+            var output = format == LectureNotes.Core.Export.DocumentFormat.Markdown ? markdown : ToHtml(markdown, metadata, english);
             await AtomicFile.WriteAsync(destination, Encoding.UTF8.GetBytes(output), cancellationToken).ConfigureAwait(false);
             return;
         }
@@ -81,11 +81,11 @@ public static partial class DocumentExporter
                 if (templatePath is null && isSeminar)
                 {
                     var reportBlocks = Markdown.Parse(markdown, ReportMarkdownRenderer.Pipeline);
-                    InsertReportBody(body, [CreateSeminarTable(fields, seminar!, renderer, reportBlocks)]);
+                    InsertReportBody(body, [CreateSeminarTable(fields, seminar!, renderer, reportBlocks, english)]);
                 }
                 else if (templatePath is null)
                 {
-                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, markdown)]);
+                    InsertReportBody(body, [CreateMeetingTable(style, fields, meeting!, parsedMeeting, renderer, markdown, english)]);
                 }
                 else if (aiFillPlan is not null &&
                     (aiFillPlan.Replacements.Count > 0 || !string.IsNullOrWhiteSpace(aiFillPlan.RichBodySlotId)))
@@ -103,7 +103,7 @@ public static partial class DocumentExporter
                 {
                     var reportBlocks = renderer.Blocks(markdown).ToArray();
                     var filledFields = new HashSet<string>(StringComparer.Ordinal);
-                    var bodyTargets = FillTemplate(part, fields, followUps, templateMap, filledFields, renderer);
+                    var bodyTargets = FillTemplate(part, fields, followUps, templateMap, filledFields, renderer, reportLanguage);
                     if (bodyTargets.Count > 0)
                     {
                         foreach (var target in bodyTargets)
@@ -113,8 +113,8 @@ public static partial class DocumentExporter
                     {
                         var content = new List<OpenXmlElement>();
                         var remainingMetadata = metadata.Where(item =>
-                            !filledFields.Contains(Labels.GetValueOrDefault(item.Label) ?? "") &&
-                            !(filledFields.Contains("authorReviewer") && item.Label is ("작성자" or "검토자"))).ToArray();
+                            !filledFields.Contains(MetadataFieldKey(item.Label)) &&
+                            !(filledFields.Contains("authorReviewer") && item.Label is ("작성자" or "검토자" or "Author" or "Reviewer"))).ToArray();
                         if (remainingMetadata.Length > 0)
                             content.Add(CreateTable(remainingMetadata.Select(x => new[] { x.Label, x.Value }), header: false, labelColumn: true));
                         content.AddRange(reportBlocks);
@@ -169,12 +169,19 @@ public static partial class DocumentExporter
         return document;
     }
 
-    private static string Label(ReportStyle style) => style switch
-    {
-        ReportStyle.Meeting => "회의록",
-        ReportStyle.Partnering => "파트너링 미팅 보고서",
-        _ => "교육 결과보고서"
-    };
+    private static string Label(ReportStyle style, bool english = false) => english
+        ? style switch
+        {
+            ReportStyle.Meeting => "Meeting Minutes",
+            ReportStyle.Partnering => "Partnering Meeting Report",
+            _ => "Training / Seminar Report"
+        }
+        : style switch
+        {
+            ReportStyle.Meeting => "회의록",
+            ReportStyle.Partnering => "파트너링 미팅 보고서",
+            _ => "교육 결과보고서"
+        };
 
     public static IReadOnlyDictionary<string, string> GetDocxTemplateMetadata(FinalReport report,
         MeetingReportDraft? meeting, SeminarReportDraft? seminar, AppSettings settings)
@@ -218,8 +225,24 @@ public static partial class DocumentExporter
 
     private static string FirstValue(params string?[] values) => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "";
 
-    private static List<(string Label, string Value)> SeminarFields(SeminarReportDraft draft, Dictionary<string, string> fields) =>
-        Fields(("교육명", fields["title"]), ("구분", draft.Category == "internal" ? "사내" : "사외"),
+    private static List<(string Label, string Value)> MeetingHtmlFields(Dictionary<string, string> fields, bool english) => english
+        ? Fields(("Topic", fields["title"]), ("Date & Time", fields["dateTime"]), ("Location", fields["location"]),
+            ("Attendees", fields["attendees"]), ("Company", fields["company"]), ("Author", fields["author"]),
+            ("Reviewer", fields["reviewer"]), ("Counterparty", fields["counterparty"]))
+        : Fields(("주제", fields["title"]), ("일시", fields["dateTime"]), ("장소", fields["location"]),
+            ("참석자", fields["attendees"]), ("회사", fields["company"]), ("작성자", fields["author"]),
+            ("검토자", fields["reviewer"]), ("상대 회사", fields["counterparty"]));
+
+    private static List<(string Label, string Value)> SeminarFields(SeminarReportDraft draft, Dictionary<string, string> fields,
+        bool english) => english
+        ? Fields(("Training Name", fields["title"]), ("Category", draft.Category == "internal" ? "Internal" : "External"),
+            ("Date & Time", draft.DateTime), ("Training Date", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingDate : null),
+            ("Training Time", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingTime : null),
+            ("Location", fields["location"]), ("Instructors", draft.Instructors),
+            ("Target / Headcount", draft.TargetCount), ("Attendees", fields["attendees"]), ("Materials", draft.Materials),
+            ("Company", fields["company"]), ("Counterparty", fields["counterparty"]), ("Author", fields["author"]),
+            ("Reviewer", fields["reviewer"]), ("Approver", draft.Approver))
+        : Fields(("교육명", fields["title"]), ("구분", draft.Category == "internal" ? "사내" : "사외"),
             ("일시", draft.DateTime), ("교육일", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingDate : null),
             ("교육 시간", string.IsNullOrWhiteSpace(draft.DateTime) ? draft.TrainingTime : null),
             ("장소", fields["location"]), ("강사", draft.Instructors),
@@ -230,7 +253,7 @@ public static partial class DocumentExporter
     private static List<(string Label, string Value)> Fields(params (string Label, string? Value)[] values) =>
         values.Where(x => !string.IsNullOrWhiteSpace(x.Value)).Select(x => (x.Label, x.Value!)).ToList();
 
-    private static string ToHtml(string markdown, IReadOnlyList<(string Label, string Value)> metadata)
+    private static string ToHtml(string markdown, IReadOnlyList<(string Label, string Value)> metadata, bool english = false)
     {
         var table = metadata.Count == 0 ? "" : "<table><tbody>" + string.Concat(metadata.Select(x =>
             $"<tr><th scope=\"row\">{WebUtility.HtmlEncode(x.Label)}</th><td>{WebUtility.HtmlEncode(x.Value)}</td></tr>")) + "</tbody></table>";
@@ -238,9 +261,10 @@ public static partial class DocumentExporter
         // Keep Markdown links readable even when the destination uses an executable URI scheme.
         html = System.Text.RegularExpressions.Regex.Replace(html, "<a\\b[^>]*>|</a>|<img\\b[^>]*>",
             "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var lang = english ? "en" : "ko";
         return $$"""
             <!doctype html>
-            <html lang="ko">
+            <html lang="{{lang}}">
             <head><meta charset="utf-8"><title>Lecture Notes</title>
             <style>
             body{max-width:52rem;margin:3rem auto;padding:0 1.5rem;font:16px/1.7 "Malgun Gothic","Noto Sans KR",sans-serif;color:#182236}
@@ -279,34 +303,37 @@ public static partial class DocumentExporter
     }
 
     private static W.Table CreateMeetingTable(ReportStyle style, Dictionary<string, string> fields,
-        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, string markdown)
+        MeetingReportDraft meeting, MeetingReportDraft parsed, WordRenderer renderer, string markdown, bool english)
     {
         int[] widths = [643, 209, 4535, 142, 1276, 283, 1701];
         const string gray = "D9D9D9";
         var table = CreateBoxedTable(widths);
 
         table.Append(
-            Row(420, TextCell(0, 7, Label(style), fill: "AEAAAA", size: "24")),
-            Row(426, TextCell(0, 2, "주제", fill: gray), TextCell(2, 5, fields["title"])),
-            Row(300, TextCell(0, 2, "참석자", fill: gray, merge: W.MergedCellValues.Restart),
+            Row(420, TextCell(0, 7, Label(style, english), fill: "AEAAAA", size: "24")),
+            Row(426, TextCell(0, 2, english ? "Topic" : "주제", fill: gray), TextCell(2, 5, fields["title"])),
+            Row(300, TextCell(0, 2, english ? "Attendees" : "참석자", fill: gray, merge: W.MergedCellValues.Restart),
                 TextCell(2, 1, fields["attendees"], merge: W.MergedCellValues.Restart),
-                TextCell(3, 2, "작성자/검수자", fill: gray), TextCell(5, 2, fields["authorReviewer"])),
+                TextCell(3, 2, english ? "Author / Reviewer" : "작성자/검수자", fill: gray), TextCell(5, 2, fields["authorReviewer"])),
             Row(300, TextCell(0, 2, "", fill: gray, merge: W.MergedCellValues.Continue),
                 TextCell(2, 1, "", merge: W.MergedCellValues.Continue),
-                TextCell(3, 2, "날짜시간", fill: gray), TextCell(5, 2, fields["dateTime"])),
+                TextCell(3, 2, english ? "Date & Time" : "날짜시간", fill: gray), TextCell(5, 2, fields["dateTime"])),
             Row(304, TextCell(0, 2, "", fill: gray, merge: W.MergedCellValues.Continue),
                 TextCell(2, 1, "", merge: W.MergedCellValues.Continue),
-                TextCell(3, 2, "장소", fill: gray), TextCell(5, 2, fields["location"])));
+                TextCell(3, 2, english ? "Location" : "장소", fill: gray), TextCell(5, 2, fields["location"])));
 
-        foreach (var (label, value) in Fields(("회사", fields["company"]), ("상대 회사", fields["counterparty"])))
+        foreach (var (label, value) in Fields((english ? "Company" : "회사", fields["company"]),
+            (english ? "Counterparty" : "상대 회사", fields["counterparty"])))
             table.Append(new W.TableRow(TextCell(0, 2, label, fill: gray), TextCell(2, 5, value)));
 
-        var summaryLabel = style == ReportStyle.Partnering ? "파트너링 내용 (요약)" : "회의내용 (요약)";
+        var summaryLabel = english
+            ? (style == ReportStyle.Partnering ? "Partnering Summary" : "Meeting Summary")
+            : (style == ReportStyle.Partnering ? "파트너링 내용 (요약)" : "회의내용 (요약)");
         var summary = FirstValue(meeting.Summary, parsed.Summary);
         table.Append(Row(320, TextCell(0, 7, summaryLabel, fill: gray)),
             ContentRow(1323, renderer.Blocks(summary, preserveSoftBreaks: true)),
-            Row(407, TextCell(0, 4, "할 일 목록", fill: gray),
-                TextCell(4, 2, "담당자", fill: gray), TextCell(6, 1, "기한", fill: gray)));
+            Row(407, TextCell(0, 4, english ? "Action Items" : "할 일 목록", fill: gray),
+                TextCell(4, 2, english ? "Owner" : "담당자", fill: gray), TextCell(6, 1, english ? "Due Date" : "기한", fill: gray)));
 
         var tasks = (meeting.FollowUps.Count > 0 ? meeting.FollowUps : parsed.FollowUps)
             .Where(item => !string.IsNullOrWhiteSpace(item.Task)).ToArray();
@@ -320,7 +347,7 @@ public static partial class DocumentExporter
         }
 
         var details = MeetingDetailBlocks(fields, meeting, parsed, renderer, markdown);
-        table.Append(Row(320, TextCell(0, 7, "상세 진행 내용", fill: "FFF2CC")),
+        table.Append(Row(320, TextCell(0, 7, english ? "Detailed Notes" : "상세 진행 내용", fill: "FFF2CC")),
             ContentRow(4950, details.Count == 0 ? renderer.Blocks(markdown) : details));
         return table;
 
@@ -360,29 +387,36 @@ public static partial class DocumentExporter
     }
 
     private static W.Table CreateSeminarTable(Dictionary<string, string> fields, SeminarReportDraft seminar,
-        WordRenderer renderer, MarkdownDocument reportBlocks)
+        WordRenderer renderer, MarkdownDocument reportBlocks, bool english)
     {
         int[] widths = [1400, 2689, 1300, 850, 850, 850, 850];
         const string gray = "D9D9D9";
+        var categoryText = english
+            ? (string.Equals(seminar.Category, "internal", StringComparison.OrdinalIgnoreCase)
+                ? "■ Internal   □ External"
+                : string.IsNullOrWhiteSpace(seminar.Category) || string.Equals(seminar.Category, "external", StringComparison.OrdinalIgnoreCase)
+                    ? "□ Internal   ■ External"
+                    : seminar.Category)
+            : FirstValue(seminar.Category, "□ 사내 교육   ■ 사외 교육");
         var table = CreateBoxedTable(widths);
         table.Append(
-            Row(360, TextCell(0, 3, "교육(훈련) 결과보고서", "F2F2F2", "28", W.MergedCellValues.Restart),
-                TextCell(3, 1, "결재", gray, merge: W.MergedCellValues.Restart),
-                TextCell(4, 1, "작 성", gray), TextCell(5, 1, "검 토", gray), TextCell(6, 1, "승 인", gray)),
+            Row(360, TextCell(0, 3, english ? "Training / Seminar Report" : "교육(훈련) 결과보고서", "F2F2F2", english ? "24" : "28", W.MergedCellValues.Restart),
+                TextCell(3, 1, english ? "Approval" : "결재", gray, merge: W.MergedCellValues.Restart),
+                TextCell(4, 1, english ? "Author" : "작 성", gray), TextCell(5, 1, english ? "Reviewer" : "검 토", gray), TextCell(6, 1, english ? "Approver" : "승 인", gray)),
             Row(620, TextCell(0, 3, "", "F2F2F2", merge: W.MergedCellValues.Continue),
                 TextCell(3, 1, "", gray, merge: W.MergedCellValues.Continue),
                 TextCell(4, 1, fields["author"], centered: true), TextCell(5, 1, fields["reviewer"], centered: true),
                 TextCell(6, 1, seminar.Approver ?? "", centered: true)),
-            Row(360, TextCell(0, 1, "교육 일자", gray), TextCell(1, 1, FirstValue(seminar.TrainingDate, fields["dateTime"])),
-                TextCell(2, 1, "교육 구분", gray), TextCell(3, 4, FirstValue(seminar.Category, "□ 사내 교육   ■ 사외 교육"))),
-            Row(360, TextCell(0, 1, "교육 시간", gray), TextCell(1, 1, seminar.TrainingTime ?? ""),
-                TextCell(2, 1, "대상인원", gray), TextCell(3, 4, seminar.TargetCount ?? "")),
-            Row(360, TextCell(0, 1, "교육 장소", gray), TextCell(1, 1, fields["location"]),
-                TextCell(2, 1, "참석인원", gray), TextCell(3, 4, fields["attendees"])),
-            Row(360, TextCell(0, 1, "교육 자료", gray), TextCell(1, 1, FirstValue(seminar.Materials, "-")),
-                TextCell(2, 1, "강 사", gray), TextCell(3, 4, seminar.Instructors ?? "")),
-            Row(400, TextCell(0, 1, "교육 및 훈련명", gray), TextCell(1, 6, fields["title"])),
-            Row(360, TextCell(0, 7, "교 육 내 용", gray)),
+            Row(360, TextCell(0, 1, english ? "Training Date" : "교육 일자", gray), TextCell(1, 1, FirstValue(seminar.TrainingDate, fields["dateTime"])),
+                TextCell(2, 1, english ? "Category" : "교육 구분", gray), TextCell(3, 4, categoryText)),
+            Row(360, TextCell(0, 1, english ? "Training Time" : "교육 시간", gray), TextCell(1, 1, seminar.TrainingTime ?? ""),
+                TextCell(2, 1, english ? "Target" : "대상인원", gray), TextCell(3, 4, seminar.TargetCount ?? "")),
+            Row(360, TextCell(0, 1, english ? "Location" : "교육 장소", gray), TextCell(1, 1, fields["location"]),
+                TextCell(2, 1, english ? "Attendees" : "참석인원", gray), TextCell(3, 4, fields["attendees"])),
+            Row(360, TextCell(0, 1, english ? "Materials" : "교육 자료", gray), TextCell(1, 1, FirstValue(seminar.Materials, "-")),
+                TextCell(2, 1, english ? "Instructors" : "강 사", gray), TextCell(3, 4, seminar.Instructors ?? "")),
+            Row(400, TextCell(0, 1, english ? "Training Name" : "교육 및 훈련명", gray), TextCell(1, 6, fields["title"])),
+            Row(360, TextCell(0, 7, english ? "Training Details" : "교 육 내 용", gray)),
             BoxedContentRow(widths, 5200, SeminarDetailBlocks(fields, renderer, reportBlocks)));
         return table;
 
@@ -466,9 +500,9 @@ public static partial class DocumentExporter
                     skippedSectionLevel = null;
 
                 var text = string.Concat(heading.Inline?.Descendants<LiteralInline>().Select(inline => inline.Content.ToString()) ?? []);
-                var name = string.Concat(text.Where(char.IsLetterOrDigit));
-                if ((hasSummary && heading.Level == 2 && name is ("핵심요약" or "요약")) ||
-                    (hasTasks && heading.Level is (2 or 3) && name is ("후속조치" or "할일목록" or "실행과제" or "액션아이템")))
+                var name = string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+                if ((hasSummary && heading.Level == 2 && name is ("핵심요약" or "요약" or "executivesummary" or "summary" or "meetingsummary" or "partneringsummary")) ||
+                    (hasTasks && heading.Level is (2 or 3) && name is ("후속조치" or "할일목록" or "실행과제" or "액션아이템" or "actionitems" or "followup" or "followups" or "nextsteps")))
                     skippedSectionLevel ??= heading.Level;
             }
 

@@ -122,7 +122,7 @@ public sealed partial class WorkspaceViewModel
             var report = await client.GenerateFinalAsync(lecture, style, settings,
                 detailedMeeting: !IsSeminar(style) && DetailedSummary,
                 counterparty: lecture.FinalReport?.CounterpartyName ?? lecture.PendingCounterpartyName ?? detection?.CounterpartyName,
-                ownCompany: ownCompany, cancellationToken: token);
+                ownCompany: ownCompany, cancellationToken: token, reportLanguage: ReportLanguage);
             token.ThrowIfCancellationRequested();
             SetReport(ParseDrafts(AddRevision(_lecture ?? lecture, "재생성 전") with { FinalReport = report }));
             Status = "최종 보고서를 저장했습니다.";
@@ -393,7 +393,8 @@ public sealed partial class WorkspaceViewModel
                     {
                         var metadata = DocumentExporter.GetDocxTemplateMetadata(report, meeting, seminar, settings);
                         var slotsJson = JsonSerializer.Serialize(slots, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                        aiFillPlan = await Client().FillDocxTemplateAsync(slotsJson, report.Markdown, metadata, token);
+                        aiFillPlan = await Client().FillDocxTemplateAsync(slotsJson, report.Markdown, metadata, token,
+                            report.Language ?? ReportLanguage.Korean);
                         var currentHash = await Task.Run(() => DocxTemplateMap.ComputeHash(templatePath), token);
                         if (!string.Equals(hash, currentHash, StringComparison.Ordinal))
                             aiFillPlan = null;

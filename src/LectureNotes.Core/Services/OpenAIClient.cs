@@ -135,19 +135,21 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
 
     public async Task<FinalReport> GenerateFinalAsync(SavedLecture lecture, ReportStyle style,
         AppSettings? settings = null, bool detailedMeeting = false, string? counterparty = null, string? ownCompany = null,
-        Action<string>? onDelta = null, CancellationToken cancellationToken = default)
+        Action<string>? onDelta = null, CancellationToken cancellationToken = default,
+        ReportLanguage reportLanguage = ReportLanguage.Korean)
     {
         settings ??= new();
         var (source, translation) = ReportEvidence(lecture);
         var target = settings.SourceLanguage == SupportedLanguage.Korean ? SupportedLanguage.Korean : SupportedLanguage.English;
         var input = ReportPrompts.Final(style, source, translation, settings.SourceLanguage, lecture.DurationSeconds,
-            detailedMeeting, counterparty, ownCompany, target);
+            detailedMeeting, counterparty, ownCompany, target, reportLanguage);
         var markdown = await StreamResponseAsync(settings.FinalReportModel, input, "최종 보고서",
-            settings.FinalReasoningEffort, WithHints(ReportPrompts.FinalInstructions), onDelta, cancellationToken)
+            settings.FinalReasoningEffort, WithHints(ReportPrompts.GetFinalInstructions(reportLanguage)), onDelta, cancellationToken)
             .ConfigureAwait(false);
         return new FinalReport
         {
             Markdown = ApplyAliases(markdown), GeneratedBy = settings.FinalReportModel, Style = style,
+            Language = reportLanguage,
             CounterpartyName = counterparty?.Trim(),
             IsDetailedSummary = style == ReportStyle.SeminarFull || detailedMeeting
         };
@@ -188,6 +190,10 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
         settings ??= new();
         var (source, translation) = ReportEvidence(lecture);
         var sections = string.Join("\n", template.Sections.Select(x => $"## {x.Title} — {x.Instruction}"));
+        var reportLanguage = report.Language ?? ReportLanguage.Korean;
+        var languageInstruction = reportLanguage == ReportLanguage.English
+            ? "Preserve the report language as clear business English."
+            : "";
         var prompt = $"""
             [선택한 본문 템플릿]
             {template.Title}: {template.Detail}
@@ -208,11 +214,14 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
 
             근거 우선순위는 현재 수동 편집된 선택 본문, 승인된 기본 본문, 교정된 원문, 번역 순서입니다.
             승인된 수치·조건·결정·메타데이터를 유지하세요. 원문에 명시된 내용만 보완하고 새 해석을 만들지 마세요.
-            {ReportPrompts.WritingStyle}
+            {languageInstruction}
+            {ReportPrompts.GetWritingStyle(reportLanguage)}
             """;
         var markdown = await StreamResponseAsync(settings.FinalReportModel, prompt, "본문 재구성",
             settings.FinalReasoningEffort,
-            WithHints("현재 승인된 보고서의 사실을 유지하면서 선택한 본문 구조로 재배열하는 편집자입니다. Markdown만 반환하세요."),
+            WithHints(reportLanguage == ReportLanguage.English
+                ? "You are an editor preserving verified facts while restructuring the approved report into the selected template in natural English. Return Markdown only."
+                : "현재 승인된 보고서의 사실을 유지하면서 선택한 본문 구조로 재배열하는 편집자입니다. Markdown만 반환하세요."),
             cancellationToken: cancellationToken).ConfigureAwait(false);
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
         if (lines.Length >= 2 && (lines[0].Trim() is "```markdown" or "```md") && lines[^1].Trim() == "```")

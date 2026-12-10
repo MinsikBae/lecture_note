@@ -228,6 +228,56 @@ public sealed class OpenAIClientTests
         Assert.False(usage.IsEstimated);
     }
 
+    [Fact]
+    public async Task GenerateFinalEnglishSetsLanguageAndPromptInstructions()
+    {
+        var capturedPrompt = "";
+        var capturedInstructions = "";
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            capturedPrompt = body.RootElement.GetProperty("input").GetString() ?? "";
+            capturedInstructions = body.RootElement.GetProperty("instructions").GetString() ?? "";
+            return Sse("data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"content\":[{\"type\":\"output_text\",\"text\":\"# Topic\\n\\n## Executive Summary\\n- Done\"}]}]}}\n\n");
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var report = await client.GenerateFinalAsync(
+            new SavedLecture { SourceTranscript = "English discussion" },
+            ReportStyle.Meeting,
+            reportLanguage: ReportLanguage.English);
+
+        Assert.Equal(ReportLanguage.English, report.Language);
+        Assert.Contains("Executive Summary", capturedPrompt);
+        Assert.Contains("clear, natural English", capturedInstructions);
+    }
+
+    [Fact]
+    public async Task FillDocxTemplateEnglishRequestsKoreanLabelTranslation()
+    {
+        var capturedInstructions = "";
+        var capturedReportLanguage = "";
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            capturedInstructions = body.RootElement.GetProperty("instructions").GetString() ?? "";
+            using var input = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+            capturedReportLanguage = input.RootElement.GetProperty("reportLanguage").GetString() ?? "";
+            return AssistantResponse("""{"replacements":[{"slotId":"T0R0C0P0","text":"Author"}],"richBodySlotId":null}""");
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var plan = await client.FillDocxTemplateAsync(
+            """[{"id":"T0R0C0P0","kind":"cell_paragraph","tableIndex":0,"rowIndex":0,"colIndex":0,"paragraphIndex":0,"text":"작성자","isEmpty":false,"isBold":true}]""",
+            "# Topic\n\n## Executive Summary\n- Summary",
+            new Dictionary<string, string> { ["author"] = "Kim" },
+            reportLanguage: ReportLanguage.English);
+
+        Assert.Equal("English", capturedReportLanguage);
+        Assert.Contains("번역해 함께 바꾸세요", capturedInstructions);
+        Assert.Equal("Author", Assert.Single(plan.Replacements).Text);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json")

@@ -339,6 +339,39 @@ public sealed class DocxTemplateMapTests
         Assert.Equal(expected, saved.Cells["author"]);
     }
 
+    [Fact]
+    public async Task TranslatesKoreanTemplateLabelsWhenExportingEnglishReport()
+    {
+        using var temp = new TemporaryDirectory();
+        var template = temp.FilePath("korean-template.docx");
+        CreateTemplate(template, new W.Table(
+            new W.TableRow(Cell("회의록"), Cell("")),
+            new W.TableRow(Cell("작성자"), Cell("")),
+            new W.TableRow(Cell("일시"), Cell("")),
+            new W.TableRow(Cell("핵심 요약"), Cell(""))));
+
+        var destination = temp.FilePath("english-filled.docx");
+        var report = new FinalReport
+        {
+            Style = ReportStyle.Meeting,
+            Language = ReportLanguage.English,
+            Markdown = "# Sync\n\n## Executive Summary\n- Aligned next steps"
+        };
+        var meeting = new MeetingReportDraft { Author = "Minsik Bae", DateTime = "2026.12.10 11:00" };
+
+        await DocumentExporter.ExportAsync(destination, report, LectureNotes.Core.Export.DocumentFormat.Docx, meeting: meeting, templatePath: template);
+
+        using var output = WordprocessingDocument.Open(destination, false);
+        var text = output.MainDocumentPart!.Document.InnerText;
+        Assert.Contains("Meeting Minutes", text);
+        Assert.Contains("Author", text);
+        Assert.Contains("Minsik Bae", text);
+        Assert.Contains("Date & Time", text);
+        Assert.Contains("Executive Summary", text);
+        Assert.DoesNotContain("작성자", text);
+        Assert.DoesNotContain("핵심 요약", text);
+    }
+
     private static FinalReport Report => new() { Style = ReportStyle.Partnering, Markdown = "# 검토 회의\n\n- 본문 내용" };
 
     private static W.TableCell Cell(string text) => new(new W.Paragraph(new W.Run(new W.Text(text))));
