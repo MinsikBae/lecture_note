@@ -121,6 +121,7 @@ public static partial class DocumentExporter
                         InsertReportBody(body, content);
                     }
                 }
+                ClearDocumentMetadata(document);
                 part.Document.Save();
 
                 var error = new OpenXmlValidator(FileFormatVersions.Microsoft365).Validate(document).FirstOrDefault();
@@ -132,6 +133,41 @@ public static partial class DocumentExporter
             File.Move(staging, fullPath, overwrite: true);
         }
         finally { File.Delete(staging); }
+    }
+
+    private static void ClearDocumentMetadata(WordprocessingDocument document)
+    {
+        var props = document.PackageProperties;
+        props.Title = null;
+        props.Subject = null;
+        props.Creator = null;
+        props.Description = null;
+        props.Keywords = null;
+        props.Category = null;
+        props.LastModifiedBy = null;
+        props.ContentStatus = null;
+        props.Revision = null;
+        props.Created = null;
+        props.Modified = null;
+
+        if (document.ExtendedFilePropertiesPart?.Properties is { } ext)
+        {
+            ext.Template = null;
+            ext.TotalTime = null;
+            ext.Application = null;
+            ext.HeadingPairs = null;
+            ext.TitlesOfParts = null;
+            ext.Manager = null;
+            ext.Company = null;
+            ext.HyperlinkBase = null;
+            ext.Save();
+        }
+
+        if (document.CustomFilePropertiesPart?.Properties is { } custom)
+        {
+            custom.RemoveAllChildren();
+            custom.Save();
+        }
     }
 
     public static Task ExportTranscriptAsync(string destination, SavedLecture lecture, CancellationToken cancellationToken = default)

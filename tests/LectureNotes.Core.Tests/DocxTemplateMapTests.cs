@@ -372,6 +372,42 @@ public sealed class DocxTemplateMapTests
         Assert.DoesNotContain("핵심 요약", text);
     }
 
+    [Fact]
+    public async Task StripsAuthorTitleAndSummaryMetadataFromTemplateExports()
+    {
+        using var temp = new TemporaryDirectory();
+        var template = temp.FilePath("leaky-template.docx");
+        CreateTemplate(template, new W.Table(new W.TableRow(Cell("회의록"), Cell("")), new W.TableRow(Cell("제목"), Cell(""))));
+        using (var seeded = WordprocessingDocument.Open(template, true))
+        {
+            seeded.PackageProperties.Creator = "choi yuna";
+            seeded.PackageProperties.LastModifiedBy = "choi yuna";
+            seeded.PackageProperties.Title = "Old Secret Title";
+            seeded.PackageProperties.Subject = "Old Subject";
+            seeded.PackageProperties.Description = "Old Summary";
+            seeded.PackageProperties.Keywords = "secret";
+            var extPart = seeded.AddExtendedFilePropertiesPart();
+            extPart.Properties = new DocumentFormat.OpenXml.ExtendedProperties.Properties(
+                new DocumentFormat.OpenXml.ExtendedProperties.Company { Text = "Basgenbio" },
+                new DocumentFormat.OpenXml.ExtendedProperties.Manager { Text = "choi yuna" });
+            extPart.Properties.Save();
+        }
+
+        var destination = temp.FilePath("sanitized.docx");
+        await DocumentExporter.ExportAsync(destination, Report, LectureNotes.Core.Export.DocumentFormat.Docx, templatePath: template);
+
+        using var output = WordprocessingDocument.Open(destination, false);
+        Assert.Empty(new OpenXmlValidator().Validate(output));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.Creator));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.LastModifiedBy));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.Title));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.Subject));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.Description));
+        Assert.True(string.IsNullOrEmpty(output.PackageProperties.Keywords));
+        Assert.Null(output.ExtendedFilePropertiesPart?.Properties?.Company);
+        Assert.Null(output.ExtendedFilePropertiesPart?.Properties?.Manager);
+    }
+
     private static FinalReport Report => new() { Style = ReportStyle.Partnering, Markdown = "# 검토 회의\n\n- 본문 내용" };
 
     private static W.TableCell Cell(string text) => new(new W.Paragraph(new W.Run(new W.Text(text))));
