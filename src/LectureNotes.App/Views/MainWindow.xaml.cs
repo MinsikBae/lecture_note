@@ -62,18 +62,23 @@ public partial class MainWindow : Window
             check.Dispose();
         }
 
-        if (_closing || !IsLoaded || !IsVisible || !release.IsUpdateAvailable || release.DownloadUrl is null)
+        if (_closing || !IsLoaded || !IsVisible ||
+            !AppUpdater.ShouldPromptOnStartup(release, _workspace.CurrentSettings.Core.SkippedUpdateVersion))
             return;
         if (_workspace.IsRecording || _workspace.IsBusy || !_workspace.CanConfigure || OwnedWindows.Count > 0)
             return;
 
-        var summaryLine = string.IsNullOrWhiteSpace(release.ReleaseSummary)
-            ? ""
-            : $"\n{release.ReleaseSummary}";
-        var prompt = $"{release.LatestTag} 업데이트가 나왔습니다.{summaryLine}\n\n지금 바로 업데이트할까요?";
-        if (MessageBox.Show(this, prompt, "업데이트 안내",
-            MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes) != MessageBoxResult.Yes)
+        var dialog = new UpdatePromptDialog(release) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.Choice == UpdatePromptChoice.SkipVersion)
+        {
+            _workspace.SetSkippedUpdateVersion(release.LatestTag);
             return;
+        }
+        if (dialog.Choice != UpdatePromptChoice.UpdateNow)
+            return;
+
+        _workspace.SetSkippedUpdateVersion(null);
         if (_closing || _workspace.IsRecording || !_workspace.CanConfigure)
             return;
 

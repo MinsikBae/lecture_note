@@ -146,6 +146,21 @@ public static class AppUpdater
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var property) &&
         property.ValueKind == JsonValueKind.String ? property.GetString() : null;
 
+    public static bool ShouldPromptOnStartup(ReleaseCheckResult release, string? skippedVersion)
+    {
+        if (!release.IsUpdateAvailable || release.DownloadUrl is null)
+            return false;
+        if (string.IsNullOrWhiteSpace(skippedVersion))
+            return true;
+
+        var latest = ParseVersion(release.LatestTag);
+        var skipped = ParseVersion(skippedVersion);
+        if (latest > new Version(0, 0, 0) && skipped > new Version(0, 0, 0))
+            return latest > skipped;
+
+        return !string.Equals(FormatTag(release.LatestTag), FormatTag(skippedVersion), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<ReleaseCheckResult> CheckLatestAsync(HttpClient http, string currentVersionText,
         Architecture architecture, CancellationToken ct = default)
     {

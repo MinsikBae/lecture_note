@@ -1,0 +1,21 @@
+<Window x:Class="LectureNotes.App.Views.UpdatePromptDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="pack://application:,,,/Assets/AppIcon.png" Title="업데이트 안내"
+        Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Border Style="{StaticResource Card}" Margin="16">
+        <StackPanel>
+            <TextBlock x:Name="HeadingText" Style="{StaticResource Heading}" FontSize="18" TextWrapping="Wrap"/>
+            <TextBlock x:Name="SummaryText" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+            <TextBlock Text="지금 바로 업데이트할까요?" Style="{StaticResource Caption}" Margin="0,10,0,0"/>
+            <DockPanel Margin="0,18,0,0">
+                <Button DockPanel.Dock="Left" Content="이 버전 건너뛰기" Click="SkipVersion"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="나중에" IsCancel="True" Click="ChooseLater" Margin="0,0,8,0"/>
+                    <Button Content="지금 업데이트" IsDefault="True" Style="{StaticResource Primary}" Click="UpdateNow"/>
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</Window>

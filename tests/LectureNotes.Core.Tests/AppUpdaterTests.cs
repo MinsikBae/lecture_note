@@ -109,4 +109,28 @@ public sealed class AppUpdaterTests
 
         Assert.Equal("기본 전사를 gpt-transcribe로 전환하고, 실행 시 새 버전 안내 팝업을 추가했습니다.", result.ReleaseSummary);
     }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("v1.1.9", true)]
+    [InlineData("v1.2.0", false)]
+    [InlineData("1.2.0", false)]
+    [InlineData("v1.2.1", false)]
+    public void RespectsSkippedUpdateVersionOnStartup(string? skipped, bool shouldPrompt)
+    {
+        var result = AppUpdater.ParseReleaseJson(ReleaseJson, "v1.1.8", Architecture.X64);
+
+        Assert.Equal(shouldPrompt, AppUpdater.ShouldPromptOnStartup(result, skipped));
+    }
+
+    [Fact]
+    public void NeverPromptsOnStartupWithoutDownloadableAsset()
+    {
+        var result = AppUpdater.ParseReleaseJson(
+            ReleaseJson.Replace("https://github.com/download/x64.exe", "http://github.com/x64.exe"),
+            "v1.1.8", Architecture.X64);
+
+        Assert.False(AppUpdater.ShouldPromptOnStartup(result, null));
+    }
 }

@@ -142,6 +142,7 @@ public partial class SettingsWindow : Window
             if (_workspace.IsRecording || !_workspace.CanConfigure)
                 return "녹음을 중지하거나 진행 중인 작업이 끝날 때까지 기다려 주세요.";
 
+            _workspace.SetSkippedUpdateVersion(null);
             await _workspace.SaveAsync();
             token.ThrowIfCancellationRequested();
             WindowsSelfUpdater.LaunchReplacementAndExit(path);

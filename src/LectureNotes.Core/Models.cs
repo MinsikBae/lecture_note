@@ -37,6 +37,7 @@ public sealed record AppSettings
     public string FinalReportModel { get; init; } = ProductionModel;
     public string IntermediateReportModel { get; init; } = ProductionModel;
     public string FinalReasoningEffort { get; init; } = ProductionReasoningEffort;
+    public string? SkippedUpdateVersion { get; init; }
 }
 
 public sealed record AliasEntry

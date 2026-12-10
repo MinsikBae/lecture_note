@@ -188,7 +188,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
                 {
                     StorageFolder = local.StorageFolder,
                     ExportFolder = local.ExportFolder,
-                    LastExportFolder = local.LastExportFolder
+                    LastExportFolder = local.LastExportFolder,
+                    SkippedUpdateVersion = local.SkippedUpdateVersion
                 }
             });
             await ReloadWorkspaceAsync(continueOnError: false);
@@ -207,6 +208,17 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IDisposable
             return;
 
         var settings = _settings with { Core = _settings.Core with { LastExportFolder = folder } };
+        _settingsStore.Save(settings);
+        _settings = settings;
+    }
+
+    public void SetSkippedUpdateVersion(string? version)
+    {
+        var normalized = string.IsNullOrWhiteSpace(version) ? null : AppUpdater.FormatTag(version);
+        if (string.Equals(_settings.Core.SkippedUpdateVersion, normalized, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var settings = _settings with { Core = _settings.Core with { SkippedUpdateVersion = normalized } };
         _settingsStore.Save(settings);
         _settings = settings;
     }
