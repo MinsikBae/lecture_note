@@ -472,11 +472,12 @@ public sealed class UsageCalculatorTests
             Records =
             [
                 new() { Model = "whisper-1", AudioSeconds = 90, IsEstimated = true },
+                new() { Model = "gpt-transcribe", AudioSeconds = 60, IsEstimated = true },
                 new() { Model = "unpriced-model", InputTokens = 500 },
                 new() { Provider = "Codex CLI", Model = "gpt-4o-mini", OutputTokens = 1000 }
             ]
         });
-        Assert.Equal(0.009m, result.KnownUsd);
+        Assert.Equal(0.0135m, result.KnownUsd);
         Assert.Equal(1, result.UnpricedOperations);
         Assert.Equal(1, result.SubscriptionOperations);
         Assert.True(result.HasEstimatedUsage);

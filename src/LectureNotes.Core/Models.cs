@@ -11,6 +11,7 @@ public sealed record AppSettings
 {
     public const int DefaultAutoPauseMinutes = 5;
     public const string ProductionModel = "gpt-6-luna";
+    public const string DefaultTranscriptionModel = "gpt-transcribe";
     public const string ProductionReasoningEffort = "low";
 
     public string DefaultCompany { get; init; } = "";
@@ -30,7 +31,7 @@ public sealed record AppSettings
     public int LiveChunkSeconds { get; init; } = 20;
     public bool RealtimePlaybackEnabled { get; init; } = true;
     public bool FinalTranscriptionEnabled { get; init; }
-    public string FinalTranscriptionModel { get; init; } = "gpt-transcribe";
+    public string FinalTranscriptionModel { get; init; } = DefaultTranscriptionModel;
     public string TranslationModel { get; init; } = ProductionModel;
     public string FinalReportModel { get; init; } = ProductionModel;
     public string IntermediateReportModel { get; init; } = ProductionModel;

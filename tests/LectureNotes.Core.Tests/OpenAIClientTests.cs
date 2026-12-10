@@ -166,6 +166,73 @@ public sealed class OpenAIClientTests
         Assert.Equal(new CellTarget(0, 1, 2), Assert.Single(targets).Value);
     }
 
+    [Fact]
+    public async Task TranscribeDefaultsToGptTranscribeWithLanguagesArrayHintAndUsage()
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/v1/audio/transcriptions", request.RequestUri!.AbsolutePath);
+            var multipart = Assert.IsType<MultipartFormDataContent>(request.Content);
+            foreach (var part in multipart)
+            {
+                var name = part.Headers.ContentDisposition?.Name?.Trim('"');
+                if (!string.IsNullOrEmpty(name) && name != "file")
+                    fields[name] = await part.ReadAsStringAsync(token);
+            }
+            return JsonResponse("""{"text":"전사 결과","languages":["ko"],"usage":{"type":"tokens","input_tokens":14,"output_tokens":45}}""");
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var result = await client.TranscribeAsync(new byte[] { 1, 2, 3 }, "sample.mp3", SupportedLanguage.Korean, audioSeconds: 60);
+
+        Assert.Equal("gpt-transcribe", fields["model"]);
+        Assert.Equal("json", fields["response_format"]);
+        Assert.Equal("ko", fields["languages[]"]);
+        Assert.False(fields.ContainsKey("language"));
+        Assert.Equal("전사 결과", result.Text);
+        Assert.Equal(SupportedLanguage.Korean, result.DetectedLanguage);
+        var usage = Assert.Single(client.Usage.Records);
+        Assert.Equal("gpt-transcribe", usage.Model);
+        Assert.Equal(60.0, usage.AudioSeconds);
+        Assert.True(usage.IsEstimated);
+    }
+
+    [Fact]
+    public async Task TranscribeUsesSingularLanguageAndVerboseJsonForWhisper1()
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            var multipart = Assert.IsType<MultipartFormDataContent>(request.Content);
+            foreach (var part in multipart)
+            {
+                var name = part.Headers.ContentDisposition?.Name?.Trim('"');
+                if (!string.IsNullOrEmpty(name) && name != "file")
+                    fields[name] = await part.ReadAsStringAsync(token);
+            }
+            return JsonResponse("""{"text":"hello","language":"english","duration":12.5}""");
+        }));
+        var client = new OpenAIClient(http, Guid.NewGuid().ToString("N"));
+
+        var result = await client.TranscribeAsync(new byte[] { 1, 2, 3 }, "sample.mp3", SupportedLanguage.English, "whisper-1");
+
+        Assert.Equal("whisper-1", fields["model"]);
+        Assert.Equal("verbose_json", fields["response_format"]);
+        Assert.Equal("en", fields["language"]);
+        Assert.False(fields.ContainsKey("languages[]"));
+        Assert.Equal(SupportedLanguage.English, result.DetectedLanguage);
+        var usage = Assert.Single(client.Usage.Records);
+        Assert.Equal(12.5, usage.AudioSeconds);
+        Assert.False(usage.IsEstimated);
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json")
+    };
+
     private static HttpResponseMessage AssistantResponse(string text) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonSerializer.Serialize(new

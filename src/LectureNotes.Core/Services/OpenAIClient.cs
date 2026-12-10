@@ -43,8 +43,8 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
     }
 
     public async Task<TranscriptionResult> TranscribeAsync(ReadOnlyMemory<byte> audio, string filename,
-        SupportedLanguage language = SupportedLanguage.Auto, string model = "whisper-1", double? audioSeconds = null,
-        bool liveRetry = false, CancellationToken cancellationToken = default)
+        SupportedLanguage language = SupportedLanguage.Auto, string model = AppSettings.DefaultTranscriptionModel,
+        double? audioSeconds = null, bool liveRetry = false, CancellationToken cancellationToken = default)
     {
         if (audio.IsEmpty || audio.Length > AudioChunker.UploadLimitBytes)
             throw new ArgumentOutOfRangeException(nameof(audio), "Audio uploads must contain 1 byte to 25 MiB.");
@@ -85,7 +85,7 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
                 multipart.Add(new StringContent(model), "model");
                 multipart.Add(new StringContent(model == "whisper-1" ? "verbose_json" : "json"), "response_format");
                 if (LanguageCode(language) is { } code)
-                    multipart.Add(new StringContent(code), "language");
+                    multipart.Add(new StringContent(code), UsesPluralLanguageHint(model) ? "languages[]" : "language");
 
                 using var response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
@@ -95,7 +95,7 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
                 var reportedSeconds = Number(root, "duration") ?? Number(Property(root, "usage"), "seconds");
                 RecordUsage(root, "전사", model, "", text, reportedSeconds ?? audioSeconds ?? 0,
                     estimatedAudio: reportedSeconds is null);
-                return new(text, ParseLanguage(String(root, "language")));
+                return new(text, ParseDetectedLanguage(root));
             }
             catch (Exception error) when (attempt < delays.Length && !resource.IsCancellationRequested && IsRetryable(error))
             {
@@ -373,6 +373,19 @@ public sealed partial class OpenAIClient(HttpClient http, string apiKey, AliasSt
         SupportedLanguage.English => "en", SupportedLanguage.Japanese => "ja", SupportedLanguage.Chinese => "zh",
         SupportedLanguage.Korean => "ko", _ => null
     };
+
+    private static bool UsesPluralLanguageHint(string model) =>
+        model.StartsWith("gpt-transcribe", StringComparison.OrdinalIgnoreCase);
+
+    private static SupportedLanguage? ParseDetectedLanguage(JsonElement root)
+    {
+        if (ParseLanguage(String(root, "language")) is { } single)
+            return single;
+        foreach (var item in Array(Property(root, "languages")))
+            if (item.ValueKind == JsonValueKind.String && ParseLanguage(item.GetString()) is { } parsed)
+                return parsed;
+        return null;
+    }
 
     private static SupportedLanguage? ParseLanguage(string? language) => language?.Trim().ToLowerInvariant() switch
     {

@@ -15,6 +15,7 @@ public sealed class UsageCalculator(IReadOnlyDictionary<string, UsageRate>? rate
     private static readonly Dictionary<string, UsageRate> DefaultRates = new(StringComparer.OrdinalIgnoreCase)
     {
         ["whisper-1"] = new(AudioPerMinute: 0.006m, AudioOnly: true),
+        ["gpt-transcribe"] = new(AudioPerMinute: 0.0045m, AudioOnly: true),
         ["gpt-realtime-translate"] = new(AudioPerMinute: 0.034m, AudioOnly: true),
         ["gpt-realtime-whisper"] = new(AudioPerMinute: 0.017m, AudioOnly: true),
         ["gpt-4o-mini-transcribe"] = new(AudioPerMinute: 0.003m, AudioOnly: true),

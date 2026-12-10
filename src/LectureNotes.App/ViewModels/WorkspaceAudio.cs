@@ -477,7 +477,8 @@ public sealed partial class WorkspaceViewModel
             await SaveAsync();
             Status = "오디오를 가져왔습니다. 전체 재전사로 원문을 만들 수 있습니다.";
             if (!string.IsNullOrWhiteSpace(_credentials.Load()))
-                await TranscribeFileAsync("whisper-1", token);
+                await TranscribeFileAsync(string.IsNullOrWhiteSpace(_settings.Core.FinalTranscriptionModel)
+                    ? AppSettings.DefaultTranscriptionModel : _settings.Core.FinalTranscriptionModel, token);
         }
         finally
         {

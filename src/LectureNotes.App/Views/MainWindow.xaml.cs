@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using LectureNotes.App.Services;
 using LectureNotes.App.ViewModels;
 using LectureNotes.Core.Services;
 using Microsoft.Win32;
@@ -13,6 +15,7 @@ public partial class MainWindow : Window
 {
     private readonly WorkspaceViewModel _workspace = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private CancellationTokenSource? _startupUpdateCheck;
     private bool _closing;
     private bool _allowClose;
     private bool _initialized;
@@ -34,6 +37,65 @@ public partial class MainWindow : Window
         finally { IsEnabled = true; }
         ShowReportView();
         SyncAudioTimer();
+        _ = CheckForUpdateOnStartupAsync();
+    }
+
+    private async Task CheckForUpdateOnStartupAsync()
+    {
+        var check = new CancellationTokenSource();
+        _startupUpdateCheck = check;
+        ReleaseCheckResult release;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            release = await AppUpdater.CheckLatestAsync(http, WindowsSelfUpdater.CurrentVersionTag,
+                RuntimeInformation.OSArchitecture, check.Token);
+        }
+        catch
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_startupUpdateCheck, check))
+                _startupUpdateCheck = null;
+            check.Dispose();
+        }
+
+        if (_closing || !IsLoaded || !IsVisible || !release.IsUpdateAvailable || release.DownloadUrl is null)
+            return;
+        if (_workspace.IsRecording || _workspace.IsBusy || !_workspace.CanConfigure || OwnedWindows.Count > 0)
+            return;
+
+        var summaryLine = string.IsNullOrWhiteSpace(release.ReleaseSummary)
+            ? ""
+            : $"\n{release.ReleaseSummary}";
+        var prompt = $"{release.LatestTag} 업데이트가 나왔습니다.{summaryLine}\n\n지금 바로 업데이트할까요?";
+        if (MessageBox.Show(this, prompt, "업데이트 안내",
+            MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes) != MessageBoxResult.Yes)
+            return;
+        if (_closing || _workspace.IsRecording || !_workspace.CanConfigure)
+            return;
+
+        await _workspace.RunAsync(async token =>
+        {
+            _workspace.Status = "업데이트를 다운로드하는 중…";
+            var progress = new Progress<double>(value =>
+            {
+                if (!token.IsCancellationRequested)
+                    _workspace.Status = $"업데이트 다운로드 중 · {value:P0}";
+            });
+            var path = await WindowsSelfUpdater.DownloadUpdateAsync(release, progress, token);
+            if (_workspace.IsRecording || !_workspace.CanConfigure)
+            {
+                _workspace.Status = "녹음을 중지하거나 진행 중인 작업이 끝난 뒤 설정에서 업데이트를 진행해 주세요.";
+                return;
+            }
+
+            await _workspace.SaveAsync();
+            token.ThrowIfCancellationRequested();
+            WindowsSelfUpdater.LaunchReplacementAndExit(path);
+        });
     }
 
     private void Tick(object? sender, EventArgs e)
@@ -292,6 +354,7 @@ public partial class MainWindow : Window
                 != MessageBoxResult.Yes) return;
 
         _closing = true;
+        _startupUpdateCheck?.Cancel();
         IsEnabled = false;
         _timer.Stop();
         try
@@ -314,6 +377,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _startupUpdateCheck?.Cancel();
         _timer.Stop();
         _workspace.Dispose();
         base.OnClosed(e);

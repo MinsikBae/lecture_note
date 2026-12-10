@@ -58,4 +58,38 @@ public sealed class AppUpdaterTests
     [InlineData("V1.3.0-preview+abcdef", "v1.3.0-preview")]
     public void FormatsInformationalVersion(string? version, string tag) =>
         Assert.Equal(tag, AppUpdater.FormatTag(version));
+
+    [Fact]
+    public void ExtractsOneLineSummaryFromGeneratedReleaseBody()
+    {
+        const string json = """
+            {
+              "tag_name": "v1.2.0",
+              "name": "v1.2.0",
+              "body": "## What's Changed\n* **gpt-transcribe** 기본 전환 및 시작 시 업데이트 알림 추가 by @MinsikBae in https://github.com/MinsikBae/lecture_note/pull/42\n\n**Full Changelog**: https://github.com/MinsikBae/lecture_note/compare/v1.1.6...v1.2.0",
+              "assets": []
+            }
+            """;
+
+        var result = AppUpdater.ParseReleaseJson(json, "v1.1.6", Architecture.X64);
+
+        Assert.Equal("gpt-transcribe 기본 전환 및 시작 시 업데이트 알림 추가", result.ReleaseSummary);
+    }
+
+    [Fact]
+    public void FallsBackToReleaseTitleWhenBodyIsEmpty()
+    {
+        const string json = """
+            {
+              "tag_name": "v1.2.0",
+              "name": "v1.2.0: 실시간 전사 안정화",
+              "body": "",
+              "assets": []
+            }
+            """;
+
+        var result = AppUpdater.ParseReleaseJson(json, "v1.1.6", Architecture.X64);
+
+        Assert.Equal("실시간 전사 안정화", result.ReleaseSummary);
+    }
 }

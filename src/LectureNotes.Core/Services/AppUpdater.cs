@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LectureNotes.Core.Services;
 
 public sealed record ReleaseCheckResult(string CurrentVersion, string LatestTag, bool IsUpdateAvailable,
-    string? DownloadUrl, string? AssetName, string? ReleaseUrl);
+    string? DownloadUrl, string? AssetName, string? ReleaseUrl, string? ReleaseSummary = null);
 
 public static class AppUpdater
 {
@@ -58,8 +59,87 @@ public static class AppUpdater
             }
         }
 
+        var summary = ExtractOneLineSummary(ReadString(root, "body"), ReadString(root, "name"), latest);
         return new(currentVersionText, latest, ParseVersion(latest) > ParseVersion(currentVersionText),
-            downloadUrl, assetName, ReadString(root, "html_url"));
+            downloadUrl, assetName, ReadString(root, "html_url"), summary);
+    }
+
+    public static string? ExtractOneLineSummary(string? body, string? name = null, string? latestTag = null)
+    {
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            foreach (var rawLine in body.ReplaceLineEndings("\n").Split('\n'))
+            {
+                if (CleanSummaryLine(rawLine) is { } line)
+                    return TruncateSummary(line, 120);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            var title = CleanReleaseTitle(name, latestTag);
+            if (!string.IsNullOrWhiteSpace(title))
+                return TruncateSummary(title, 120);
+        }
+
+        return null;
+    }
+
+    private static string? CleanSummaryLine(string rawLine)
+    {
+        var line = rawLine.Trim();
+        if (line.Length == 0 || line.StartsWith("<!--", StringComparison.Ordinal) ||
+            line.StartsWith("---", StringComparison.Ordinal) || line.StartsWith("***", StringComparison.Ordinal))
+            return null;
+
+        if (line.StartsWith('#'))
+        {
+            var heading = line.TrimStart('#', ' ', '\t').Trim();
+            if (heading.Length == 0 || heading.Equals("What's Changed", StringComparison.OrdinalIgnoreCase) ||
+                heading.Equals("Release Notes", StringComparison.OrdinalIgnoreCase) ||
+                heading.Equals("Changelog", StringComparison.OrdinalIgnoreCase) ||
+                heading.Equals("업데이트 내역", StringComparison.OrdinalIgnoreCase) ||
+                heading.Equals("변경 사항", StringComparison.OrdinalIgnoreCase))
+                return null;
+            line = heading;
+        }
+
+        if (line.Contains("Full Changelog", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        line = line.TrimStart('-', '*', '+', '•', '>', ' ', '\t');
+        line = Regex.Replace(line, @"\[([^\]]+)\]\([^)]+\)", "$1");
+        line = Regex.Replace(line, @"\s+by\s+@\S+\s+in\s+https?://\S+$", "", RegexOptions.IgnoreCase);
+        line = Regex.Replace(line, @"\s+in\s+https?://\S+$", "", RegexOptions.IgnoreCase);
+        line = line.Replace("**", "").Replace("`", "").Trim();
+        if (line.Length == 0 || line.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            line.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return line;
+    }
+
+    private static string? CleanReleaseTitle(string name, string? latestTag)
+    {
+        var trimmed = name.Trim();
+        var bareTag = StripVersionPrefix(latestTag?.Trim() ?? "");
+        if (trimmed.Equals(latestTag, StringComparison.OrdinalIgnoreCase) ||
+            (bareTag.Length > 0 && trimmed.Equals(bareTag, StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        if (!string.IsNullOrWhiteSpace(latestTag) &&
+            trimmed.StartsWith(latestTag, StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[latestTag.Length..].TrimStart(':', '-', '—', '–', ' ', '\t');
+        return trimmed.Length == 0 ? null : trimmed;
+    }
+
+    private static string TruncateSummary(string text, int maxLength)
+    {
+        if (text.Length <= maxLength)
+            return text;
+        var cut = maxLength - 1;
+        if (char.IsHighSurrogate(text[cut - 1]))
+            cut--;
+        return text[..cut].TrimEnd() + "…";
     }
 
     private static string? ReadString(JsonElement element, string name) =>
