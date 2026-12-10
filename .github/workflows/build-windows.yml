@@ -84,6 +84,7 @@ jobs:
       group: release-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: LectureNotes-*
@@ -105,11 +106,37 @@ jobs:
               }
             }
           )
+          $notesFile = $null
+          if ($isVersionTag -and (Test-Path README.md)) {
+            $headerPattern = '^##\s+(?:.*(?:\x60|\(|\s))?' + [regex]::Escape($tag) + '(?:\x60|\)|\s|$)'
+            $capturing = $false
+            $collected = New-Object System.Collections.Generic.List[string]
+            foreach ($line in (Get-Content -LiteralPath README.md -Encoding UTF8)) {
+              if (!$capturing) {
+                if ($line -match $headerPattern) { $capturing = $true }
+                continue
+              }
+              if ($line -match '^##\s+' -or $line -match '^---\s*$') { break }
+              $collected.Add($line)
+            }
+            $notesText = ($collected -join "`n").Trim()
+            if ($notesText.Length -gt 0) {
+              $notesFile = Join-Path $PWD "release-notes.md"
+              [System.IO.File]::WriteAllText($notesFile, $notesText, [System.Text.UTF8Encoding]::new($false))
+            }
+          }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -eq 0 -and $notesFile) {
+              gh release edit $tag --notes-file $notesFile
+            }
           } elseif ($isVersionTag) {
-            gh release create $tag @files --verify-tag --generate-notes
+            if ($notesFile) {
+              gh release create $tag @files --verify-tag --notes-file $notesFile
+            } else {
+              gh release create $tag @files --verify-tag --generate-notes
+            }
           } else {
             gh release create $tag @files --target $env:GITHUB_SHA --prerelease --generate-notes
           }

@@ -92,4 +92,21 @@ public sealed class AppUpdaterTests
 
         Assert.Equal("실시간 전사 안정화", result.ReleaseSummary);
     }
+
+    [Fact]
+    public void UsesTopOneLineSummaryFromReadmeReleaseNotes()
+    {
+        const string json = """
+            {
+              "tag_name": "v1.1.6",
+              "name": "v1.1.6",
+              "body": "기본 전사를 `gpt-transcribe`로 전환하고, 실행 시 새 버전 안내 팝업을 추가했습니다.\n\n- **음성 전사 기본 모델을 `gpt-transcribe`로 전환**: 상세 설명",
+              "assets": []
+            }
+            """;
+
+        var result = AppUpdater.ParseReleaseJson(json, "v1.1.5", Architecture.X64);
+
+        Assert.Equal("기본 전사를 gpt-transcribe로 전환하고, 실행 시 새 버전 안내 팝업을 추가했습니다.", result.ReleaseSummary);
+    }
 }
